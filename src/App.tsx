@@ -21,6 +21,11 @@ const DecaterActivitiesPage = lazy(() =>
     default: m.DecaterActivitiesPage,
   }))
 );
+const DecaterIndicatorsPage = lazy(() =>
+  import('./modules/decater/pages/DecaterIndicatorsPage').then((m) => ({
+    default: m.DecaterIndicatorsPage,
+  }))
+);
 const DecaterToolsPage = lazy(() =>
   import('./modules/decater/pages/DecaterToolsPage').then((m) => ({ default: m.DecaterToolsPage }))
 );
@@ -42,6 +47,11 @@ const DegeoLayout = lazy(() =>
 const DegeoActivitiesPage = lazy(() =>
   import('./modules/degeo/pages/DegeoActivitiesPage').then((m) => ({
     default: m.DegeoActivitiesPage,
+  }))
+);
+const DegeoIndicatorsPage = lazy(() =>
+  import('./modules/degeo/pages/DegeoIndicatorsPage').then((m) => ({
+    default: m.DegeoIndicatorsPage,
   }))
 );
 const DegeoToolsPage = lazy(() =>
@@ -108,6 +118,7 @@ export function App() {
               >
                 <Route index element={<Navigate to="/decater/atividades" replace />} />
                 <Route path="atividades" element={<DecaterActivitiesPage />} />
+                <Route path="indicadores" element={<DecaterIndicatorsPage />} />
                 <Route path="ferramentas" element={<DecaterToolsPage />} />
                 <Route path="ferramentas/cim/*" element={<CimModuleRoutes />} />
                 <Route path="ferramentas/:slug" element={<DecaterDynamicToolPage />} />
@@ -124,6 +135,7 @@ export function App() {
               >
                 <Route index element={<Navigate to="/degeo/atividades" replace />} />
                 <Route path="atividades" element={<DegeoActivitiesPage />} />
+                <Route path="indicadores" element={<DegeoIndicatorsPage />} />
                 <Route path="ferramentas" element={<DegeoToolsPage />} />
                 <Route path="ferramentas/:slug" element={<DegeoDynamicToolPage />} />
               </Route>

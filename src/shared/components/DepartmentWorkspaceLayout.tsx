@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
-import { ArrowLeft, Building2, ClipboardList, Globe2, Wrench } from 'lucide-react';
+import { ArrowLeft, BarChart3, Building2, ClipboardList, Globe2, Wrench } from 'lucide-react';
 import { PortalShell } from '../../core/layout/PortalShell';
 import { useTools } from '../../core/registry/ToolsContext';
 import type { DepartmentModuleConfig } from '../../core/types';
@@ -17,6 +17,7 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
 
   const isActivitiesTab =
     location.pathname === basePath || location.pathname === `${basePath}/atividades`;
+  const isIndicatorsTab = location.pathname === `${basePath}/indicadores`;
   const isToolsListTab = location.pathname === `${basePath}/ferramentas`;
   const isInsideTool = location.pathname.startsWith(`${basePath}/ferramentas/`);
   const activeSlug = isInsideTool ? location.pathname.split('/')[3] : '';
@@ -86,6 +87,19 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
             >
               <ClipboardList size={15} aria-hidden="true" />
               <span>Registro de Atividades</span>
+            </Link>
+
+            <Link
+              to={`${basePath}/indicadores`}
+              aria-current={isIndicatorsTab ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                isIndicatorsTab
+                  ? 'border-brand-primary text-brand-dark bg-blue-50/40 rounded-t-lg'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+              }`}
+            >
+              <BarChart3 size={15} aria-hidden="true" />
+              <span>Indicadores</span>
             </Link>
 
             <Link

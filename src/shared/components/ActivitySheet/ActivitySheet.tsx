@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   Trash2,
+  UploadCloud,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import {
   type DepartmentModuleConfig,
 } from '../../../core/types';
 import { exportActivitiesToCsv, exportActivitiesToXlsx } from '../../utils/exportActivities';
+import { ImportActivitiesModal } from './ImportActivitiesModal';
 
 interface ActivitySheetProps {
   config: DepartmentModuleConfig;
@@ -83,10 +85,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     customFields: {},
   }));
 
-  // Modal de edição detalhada
+  // Modal de edição detalhada e importação
   const [editingRecord, setEditingRecord] = useState<ActivityRecord | null>(null);
   const [editDraft, setEditDraft] = useState<ActivityInput | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
 
   const loadActivities = useCallback(async () => {
     setLoading(true);
@@ -309,6 +312,25 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }
   };
 
+  const handleBulkImport = async (rows: ActivityInput[]) => {
+    if (!user) return;
+    const createdList: ActivityRecord[] = [];
+    for (const row of rows) {
+      const created = await portalBackend.activities.create(row, user.uid);
+      createdList.push(created);
+    }
+    setRecords((prev) =>
+      [...createdList, ...prev].sort((a, b) => {
+        if (a.data !== b.data) return b.data.localeCompare(a.data);
+        return b.createdAt.localeCompare(a.createdAt);
+      })
+    );
+    showToast(
+      'success',
+      `${createdList.length} ${createdList.length === 1 ? 'registro importado' : 'registros importados'} com sucesso.`
+    );
+  };
+
   const activityDatalistId = `activities-list-${config.id}`;
   const origemDatalistId = `origens-list-${config.id}`;
 
@@ -426,6 +448,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             >
               {showQuickAdd ? <X size={15} /> : <Plus size={15} />}
               <span>{showQuickAdd ? 'Fechar Formulário' : 'Nova Atividade'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold transition-colors cursor-pointer"
+            >
+              <UploadCloud size={15} aria-hidden="true" />
+              <span>Importar Planilha</span>
             </button>
 
             <button
@@ -1242,6 +1273,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </form>
           </div>
         </div>
+      )}
+      {/* Modal de Importação de Excel / CSV */}
+      {showImportModal && user && (
+        <ImportActivitiesModal
+          config={config}
+          currentUser={{ uid: user.uid, nome: user.nome }}
+          onClose={() => setShowImportModal(false)}
+          onImportConfirm={handleBulkImport}
+        />
       )}
     </div>
   );
