@@ -1,0 +1,328 @@
+import type {
+  ActivityInput,
+  ActivityRecord,
+  CreateUserInput,
+  DepartmentId,
+  ToolDefinition,
+  UpdateUserInput,
+  UserProfile,
+} from '../../types';
+import type { PortalBackend } from '../interfaces';
+import { DEMO_ACTIVITIES_SEED, DEMO_USERS_SEED, type LocalUserRecord } from './seedData';
+
+const KEYS = {
+  users: 'smpu_portal_v1_users',
+  activities: 'smpu_portal_v1_activities',
+  tools: 'smpu_portal_v2_tools',
+  sessionUid: 'smpu_portal_v1_session_uid',
+} as const;
+
+type AuthListener = (user: UserProfile | null) => void;
+const authListeners = new Set<AuthListener>();
+
+function stripPassword(record: LocalUserRecord): UserProfile {
+  const { password: _password, ...profile } = record;
+  return profile;
+}
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): void {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+function ensureUsers(): LocalUserRecord[] {
+  const existing = readJson<LocalUserRecord[] | null>(KEYS.users, null);
+  if (!existing || existing.length === 0) {
+    writeJson(KEYS.users, DEMO_USERS_SEED);
+    return [...DEMO_USERS_SEED];
+  }
+  return existing;
+}
+
+function ensureActivities(): ActivityRecord[] {
+  const existing = readJson<ActivityRecord[] | null>(KEYS.activities, null);
+  if (!existing) {
+    writeJson(KEYS.activities, DEMO_ACTIVITIES_SEED);
+    return [...DEMO_ACTIVITIES_SEED];
+  }
+  return existing;
+}
+
+function emitAuthChange(user: UserProfile | null): void {
+  authListeners.forEach((listener) => listener(user));
+}
+
+function generateId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export const localBackend: PortalBackend = {
+  provider: 'local',
+
+  auth: {
+    async getCurrentUser() {
+      const uid = localStorage.getItem(KEYS.sessionUid);
+      if (!uid) return null;
+      const users = ensureUsers();
+      const found = users.find((u) => u.uid === uid && u.active);
+      return found ? stripPassword(found) : null;
+    },
+
+    onAuthStateChange(callback) {
+      authListeners.add(callback);
+      this.getCurrentUser().then((user) => callback(user));
+      return () => {
+        authListeners.delete(callback);
+      };
+    },
+
+    async signIn(email, password) {
+      const normalizedEmail = email.trim().toLowerCase();
+      const users = ensureUsers();
+      const match = users.find((u) => u.email.toLowerCase() === normalizedEmail);
+
+      if (!match || match.password !== password) {
+        throw new Error('E-mail ou senha inválidos. Verifique suas credenciais.');
+      }
+
+      if (!match.active) {
+        throw new Error('Seu usuário está desativado. Contate o administrador da SMPU.');
+      }
+
+      localStorage.setItem(KEYS.sessionUid, match.uid);
+      const profile = stripPassword(match);
+      emitAuthChange(profile);
+      return profile;
+    },
+
+    async signOut() {
+      localStorage.removeItem(KEYS.sessionUid);
+      emitAuthChange(null);
+    },
+
+    async sendPasswordReset(email: string) {
+      const normalized = email.trim().toLowerCase();
+      const users = ensureUsers();
+      const exists = users.some((u) => u.email.toLowerCase() === normalized);
+      if (!exists) {
+        throw new Error('Nenhum servidor encontrado com este e-mail no modo local.');
+      }
+    },
+
+    async changePassword(currentPassword: string, newPassword: string) {
+      const uid = localStorage.getItem(KEYS.sessionUid);
+      if (!uid) throw new Error('Sessão expirada. Faça login novamente.');
+      if (newPassword.length < 6) {
+        throw new Error('A nova senha deve possuir no mínimo 6 caracteres.');
+      }
+      const users = ensureUsers();
+      const index = users.findIndex((u) => u.uid === uid);
+      if (index === -1) throw new Error('Usuário não encontrado.');
+      if (users[index].password !== currentPassword) {
+        throw new Error('A senha atual informada está incorreta.');
+      }
+      users[index] = {
+        ...users[index],
+        password: newPassword,
+        updatedAt: new Date().toISOString(),
+      };
+      writeJson(KEYS.users, users);
+    },
+  },
+
+  users: {
+    async list() {
+      return ensureUsers()
+        .map(stripPassword)
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    },
+
+    async getById(uid) {
+      const found = ensureUsers().find((u) => u.uid === uid);
+      return found ? stripPassword(found) : null;
+    },
+
+    async create(input: CreateUserInput, actorUid: string) {
+      const users = ensureUsers();
+      const normalizedEmail = input.email.trim().toLowerCase();
+
+      if (users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+        throw new Error('Já existe um usuário cadastrado com este e-mail.');
+      }
+
+      const now = new Date().toISOString();
+      const departments =
+        input.role === 'admin'
+          ? (['decater', 'degeo'] as DepartmentId[])
+          : Array.from(new Set(input.departments));
+
+      const record: LocalUserRecord = {
+        uid: generateId('usr'),
+        nome: input.nome.trim(),
+        email: normalizedEmail,
+        password: input.password,
+        matricula: input.matricula?.trim() || '',
+        cargo: input.cargo?.trim() || '',
+        role: input.role,
+        departments,
+        disabledTools: [],
+        active: input.active ?? true,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: actorUid,
+      };
+
+      writeJson(KEYS.users, [...users, record]);
+      return stripPassword(record);
+    },
+
+    async update(uid: string, patch: UpdateUserInput) {
+      const users = ensureUsers();
+      const index = users.findIndex((u) => u.uid === uid);
+      if (index === -1) {
+        throw new Error('Usuário não encontrado.');
+      }
+
+      const current = users[index];
+      const nextRole = patch.role ?? current.role;
+      const nextDepartments =
+        nextRole === 'admin'
+          ? (['decater', 'degeo'] as DepartmentId[])
+          : patch.departments
+            ? Array.from(new Set(patch.departments))
+            : current.departments;
+
+      const updated: LocalUserRecord = {
+        ...current,
+        ...patch,
+        role: nextRole,
+        departments: nextDepartments,
+        updatedAt: new Date().toISOString(),
+      };
+
+      users[index] = updated;
+      writeJson(KEYS.users, users);
+
+      // Se o usuário atualizado for o usuário logado, atualiza a sessão ao vivo
+      const activeUid = localStorage.getItem(KEYS.sessionUid);
+      if (activeUid === uid) {
+        emitAuthChange(updated.active ? stripPassword(updated) : null);
+      }
+
+      return stripPassword(updated);
+    },
+
+    async remove(uid: string) {
+      const users = ensureUsers();
+      const remaining = users.filter((u) => u.uid !== uid);
+      writeJson(KEYS.users, remaining);
+    },
+  },
+
+  activities: {
+    async listByDepartment(departmentId: DepartmentId) {
+      return ensureActivities()
+        .filter((a) => a.departmentId === departmentId)
+        .sort((a, b) => {
+          if (a.data !== b.data) return b.data.localeCompare(a.data);
+          return b.createdAt.localeCompare(a.createdAt);
+        });
+    },
+
+    async create(input: ActivityInput, actorUid: string) {
+      const all = ensureActivities();
+      const now = new Date().toISOString();
+      const record: ActivityRecord = {
+        ...input,
+        id: generateId('act'),
+        createdAt: now,
+        updatedAt: now,
+        createdBy: actorUid,
+      };
+      writeJson(KEYS.activities, [record, ...all]);
+      return record;
+    },
+
+    async update(id: string, patch: Partial<ActivityInput>) {
+      const all = ensureActivities();
+      const index = all.findIndex((a) => a.id === id);
+      if (index === -1) {
+        throw new Error('Registro de atividade não encontrado.');
+      }
+      const updated: ActivityRecord = {
+        ...all[index],
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      all[index] = updated;
+      writeJson(KEYS.activities, all);
+      return updated;
+    },
+
+    async remove(id: string) {
+      const all = ensureActivities();
+      writeJson(
+        KEYS.activities,
+        all.filter((a) => a.id !== id)
+      );
+    },
+  },
+
+  tools: {
+    async listAll(defaults: ToolDefinition[]) {
+      const stored = readJson<ToolDefinition[] | null>(KEYS.tools, null);
+      if (!stored) {
+        writeJson(KEYS.tools, defaults);
+        return [...defaults].sort((a, b) => a.sortOrder - b.sortOrder);
+      }
+      // Garante que novas ferramentas registradas no código apareçam automaticamente
+      const map = new Map<string, ToolDefinition>();
+      defaults.forEach((tool) => map.set(tool.id, tool));
+      stored.forEach((tool) => map.set(tool.id, tool));
+      return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
+    },
+
+    async upsert(tool: ToolDefinition) {
+      const stored = readJson<ToolDefinition[]>(KEYS.tools, []);
+      const idx = stored.findIndex((t) => t.id === tool.id);
+      if (idx >= 0) {
+        stored[idx] = tool;
+      } else {
+        stored.push(tool);
+      }
+      writeJson(KEYS.tools, stored);
+      return tool;
+    },
+
+    async toggleEnabled(toolId: string, enabled: boolean, defaults: ToolDefinition[]) {
+      const all = await this.listAll(defaults);
+      const target = all.find((t) => t.id === toolId);
+      if (!target) {
+        throw new Error('Ferramenta não encontrada.');
+      }
+      const updated: ToolDefinition = { ...target, enabled };
+      await this.upsert(updated);
+      return updated;
+    },
+
+    async remove(toolId: string) {
+      const stored = readJson<ToolDefinition[]>(KEYS.tools, []);
+      writeJson(
+        KEYS.tools,
+        stored.filter((t) => t.id !== toolId)
+      );
+    },
+  },
+};

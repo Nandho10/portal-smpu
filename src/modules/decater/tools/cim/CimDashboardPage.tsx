@@ -1,0 +1,235 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, BarChart3, Database, MapPin, Users } from 'lucide-react';
+import { CimSubNav } from './CimSubNav';
+import { getCensosCached } from './censosCache';
+
+export const CimDashboardPage: React.FC = () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [censos, setCensos] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      setLoading(true);
+      try {
+        const docs = await getCensosCached();
+        if (!cancelled) setCensos(docs);
+      } catch (err) {
+        console.error('Erro ao buscar cadastros do CIM:', err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const metrics = useMemo(() => {
+    const total = censos.length;
+
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
+    let last7Days = 0;
+    const byUser: Record<string, number> = {};
+    const byBairro: Record<string, number> = {};
+
+    censos.forEach((c) => {
+      if (c.dataLevantamento) {
+        try {
+          const docDate = new Date(
+            c.dataLevantamento.toMillis ? c.dataLevantamento.toMillis() : c.dataLevantamento
+          );
+          if (docDate >= sevenDaysAgo) {
+            last7Days++;
+          }
+        } catch {
+          // ignore malformed date
+        }
+      }
+
+      const user = c.responsavel || 'Desconhecido';
+      byUser[user] = (byUser[user] || 0) + 1;
+
+      const bairro = c.bairroLoteamento || 'Não Informado';
+      byBairro[bairro] = (byBairro[bairro] || 0) + 1;
+    });
+
+    const sortedUsers = Object.entries(byUser)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+    const sortedBairros = Object.entries(byBairro)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+
+    return {
+      total,
+      last7Days,
+      sortedUsers,
+      sortedBairros,
+      totalUsers: Object.keys(byUser).length,
+      totalBairros: Object.keys(byBairro).length,
+    };
+  }, [censos]);
+
+  return (
+    <div className="animate-fade-up">
+      <CimSubNav />
+
+      <div className="mb-6 flex items-center justify-between">
+        <div>
+          <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+            <BarChart3 className="text-brand-dark" size={20} aria-hidden="true" />
+            <span>Painel Gerencial do Censo Imobiliário</span>
+          </h3>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+            Estatísticas e produtividade geral dos levantamentos registrados no CIM.
+          </p>
+        </div>
+      </div>
+
+      {loading ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-col justify-center items-center h-64 gap-3 text-slate-600 bg-white rounded-2xl border border-slate-200"
+        >
+          <div
+            aria-hidden="true"
+            className="animate-spin rounded-full h-9 w-9 border-2 border-slate-200 border-t-brand-dark"
+          />
+          <span className="text-sm font-medium">Carregando indicadores do CIM...</span>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-brand-dark shrink-0">
+                <Database size={22} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                  Total de Cadastros
+                </p>
+                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {metrics.total}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
+                <Activity size={22} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                  Últimos 7 Dias
+                </p>
+                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {metrics.last7Days}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-700 shrink-0">
+                <Users size={22} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                  Agentes Ativos
+                </p>
+                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {metrics.totalUsers}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-700 shrink-0">
+                <MapPin size={22} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                  Bairros Mapeados
+                </p>
+                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {metrics.totalBairros}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <section className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
+              <div className="border-b border-slate-200 px-6 py-4">
+                <h4 className="font-bold text-slate-900 flex items-center gap-2 text-base">
+                  <Users size={18} className="text-brand-dark" aria-hidden="true" />
+                  <span>Top 5 Agentes (Cadastros)</span>
+                </h4>
+              </div>
+              <div className="p-6">
+                {metrics.sortedUsers.length > 0 ? (
+                  <ol className="space-y-3.5">
+                    {metrics.sortedUsers.map(([agent, count], idx) => (
+                      <li key={agent} className="flex items-center justify-between gap-3 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <span className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 font-bold text-xs shrink-0 tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <span className="font-medium text-slate-800 truncate" title={agent}>
+                            {agent}
+                          </span>
+                        </div>
+                        <span className="font-bold text-slate-900 bg-slate-100 px-3 py-1 rounded-full text-sm shrink-0 tabular-nums">
+                          {count}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="text-sm text-slate-600 text-center py-4">Nenhum dado encontrado.</p>
+                )}
+              </div>
+            </section>
+
+            <section className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
+              <div className="border-b border-slate-200 px-6 py-4">
+                <h4 className="font-bold text-slate-900 flex items-center gap-2 text-base">
+                  <MapPin size={18} className="text-brand-dark" aria-hidden="true" />
+                  <span>Top 5 Bairros</span>
+                </h4>
+              </div>
+              <div className="p-6">
+                {metrics.sortedBairros.length > 0 ? (
+                  <ol className="space-y-3.5">
+                    {metrics.sortedBairros.map(([bairro, count], idx) => (
+                      <li key={bairro} className="flex items-center justify-between gap-3 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <span className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 font-bold text-xs shrink-0 tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <span className="font-medium text-slate-800 truncate" title={bairro}>
+                            {bairro}
+                          </span>
+                        </div>
+                        <span className="font-bold text-slate-900 bg-slate-100 px-3 py-1 rounded-full text-sm shrink-0 tabular-nums">
+                          {count}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="text-sm text-slate-600 text-center py-4">Nenhum dado encontrado.</p>
+                )}
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

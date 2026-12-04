@@ -1,0 +1,49 @@
+import type {
+  ActivityInput,
+  ActivityRecord,
+  CreateUserInput,
+  DepartmentId,
+  ToolDefinition,
+  UpdateUserInput,
+  UserProfile,
+} from '../types';
+import type { BackendProviderType } from '../config/env';
+
+export interface AuthRepository {
+  getCurrentUser(): Promise<UserProfile | null>;
+  onAuthStateChange(callback: (user: UserProfile | null) => void): () => void;
+  signIn(email: string, password: string): Promise<UserProfile>;
+  signOut(): Promise<void>;
+  sendPasswordReset(email: string): Promise<void>;
+  changePassword(currentPassword: string, newPassword: string): Promise<void>;
+}
+
+export interface UserRepository {
+  list(): Promise<UserProfile[]>;
+  getById(uid: string): Promise<UserProfile | null>;
+  create(input: CreateUserInput, actorUid: string): Promise<UserProfile>;
+  update(uid: string, patch: UpdateUserInput): Promise<UserProfile>;
+  remove(uid: string): Promise<void>;
+}
+
+export interface ActivityRepository {
+  listByDepartment(departmentId: DepartmentId): Promise<ActivityRecord[]>;
+  create(input: ActivityInput, actorUid: string): Promise<ActivityRecord>;
+  update(id: string, patch: Partial<ActivityInput>): Promise<ActivityRecord>;
+  remove(id: string): Promise<void>;
+}
+
+export interface ToolRepository {
+  listAll(defaults: ToolDefinition[]): Promise<ToolDefinition[]>;
+  upsert(tool: ToolDefinition): Promise<ToolDefinition>;
+  toggleEnabled(toolId: string, enabled: boolean, defaults: ToolDefinition[]): Promise<ToolDefinition>;
+  remove(toolId: string): Promise<void>;
+}
+
+export interface PortalBackend {
+  provider: BackendProviderType;
+  auth: AuthRepository;
+  users: UserRepository;
+  activities: ActivityRepository;
+  tools: ToolRepository;
+}

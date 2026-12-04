@@ -1,0 +1,505 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Building2,
+  Check,
+  ChevronDown,
+  Globe2,
+  Home,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Menu,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../auth/AuthContext';
+import { canManageUsers, getAccessibleDepartments } from '../auth/rbac';
+import { USER_ROLE_LABELS } from '../types';
+
+export const InstitutionalHeader: React.FC = () => {
+  const { user, signOut, changePassword, provider } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [pwdFeedback, setPwdFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const accessibleDepartments = getAccessibleDepartments(user);
+  const userIsAdmin = canManageUsers(user);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
+
+  const handleLogout = async () => {
+    setMenuOpen(false);
+    await signOut();
+    navigate('/login');
+  };
+
+  const openPasswordModal = () => {
+    setMenuOpen(false);
+    setCurrentPwd('');
+    setNewPwd('');
+    setConfirmPwd('');
+    setPwdFeedback(null);
+    setPasswordModalOpen(true);
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdFeedback(null);
+    if (newPwd.length < 6) {
+      setPwdFeedback({ type: 'error', text: 'A nova senha deve ter no mínimo 6 caracteres.' });
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdFeedback({ type: 'error', text: 'A confirmação da nova senha não coincide.' });
+      return;
+    }
+
+    setPwdSaving(true);
+    try {
+      await changePassword(currentPwd, newPwd);
+      setPwdFeedback({ type: 'success', text: 'Senha alterada com sucesso.' });
+      setCurrentPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+    } catch (err) {
+      setPwdFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Não foi possível alterar a senha.',
+      });
+    } finally {
+      setPwdSaving(false);
+    }
+  };
+
+  const initials =
+    user?.nome
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join('') || 'U';
+
+  const isActive = (path: string) => {
+    if (path === '/') return location.pathname === '/';
+    return location.pathname.startsWith(path);
+  };
+
+  return (
+    <>
+    <header className="institutional-header sticky top-0 z-40 text-white border-b-2 border-b-brand-primary shadow-md">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6">
+        <div className="h-[74px] flex items-center justify-between gap-4">
+          {/* Bloco de Marca Institucional (Assinatura Conjunta conforme MIV_PMI.pdf) */}
+          <Link
+            to="/"
+            className="flex items-center gap-3 py-2 rounded-lg focus-visible:outline-2 focus-visible:outline-white shrink-0"
+            aria-label="Ir para a página inicial do Portal SMPU"
+          >
+            {/* Desktop/Tablet: Assinatura conjunta oficial negativa sobre fundo azul escuro */}
+            <img
+              src="/assets/branding/logo-planejamento-dark.png"
+              alt="Secretaria de Planejamento Urbano — Prefeitura Municipal de Itaquaquecetuba"
+              className="hidden sm:block h-11 md:h-12 w-auto object-contain"
+            />
+
+            {/* Mobile compacto: Brasão + Tipografia Sora conforme guia do Geoportal */}
+            <div className="flex sm:hidden items-center gap-2.5">
+              <img
+                src="/assets/branding/brasao-pmi.png"
+                alt="Brasão Prefeitura de Itaquaquecetuba"
+                className="h-10 w-auto object-contain"
+              />
+              <div className="flex flex-col items-end leading-[1.05] font-display">
+                <span className="text-[11px] font-normal text-white/90">Secretaria de</span>
+                <span className="text-sm font-extrabold tracking-tight text-white">
+                  Planejamento
+                </span>
+                <span className="text-sm font-extrabold tracking-tight text-white">Urbano</span>
+              </div>
+            </div>
+
+            <div
+              className="hidden xl:block h-8 w-px bg-white/20 mx-1"
+              aria-hidden="true"
+            />
+            <div className="hidden xl:flex flex-col leading-tight">
+              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-sky">
+                Portal Unificado
+              </span>
+              <span className="text-xs font-medium text-white/85">
+                Atividades &amp; Ferramentas
+              </span>
+            </div>
+          </Link>
+
+          {/* Navegação Departamental (filtrada estritamente por RBAC) */}
+          {user && (
+            <nav
+              aria-label="Navegação principal do portal"
+              className="hidden md:flex items-center gap-1"
+            >
+              <Link
+                to="/"
+                aria-current={isActive('/') ? 'page' : undefined}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  isActive('/')
+                    ? 'bg-white/18 text-white shadow-xs'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Home size={15} aria-hidden="true" />
+                <span>Início</span>
+              </Link>
+
+              {accessibleDepartments.includes('decater') && (
+                <Link
+                  to="/decater"
+                  aria-current={isActive('/decater') ? 'page' : undefined}
+                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    isActive('/decater')
+                      ? 'bg-white/18 text-white shadow-xs'
+                      : 'text-white/80 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Building2 size={15} aria-hidden="true" />
+                  <span>DECATER</span>
+                </Link>
+              )}
+
+              {accessibleDepartments.includes('degeo') && (
+                <Link
+                  to="/degeo"
+                  aria-current={isActive('/degeo') ? 'page' : undefined}
+                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    isActive('/degeo')
+                      ? 'bg-white/18 text-white shadow-xs'
+                      : 'text-white/80 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Globe2 size={15} aria-hidden="true" />
+                  <span>DEGEO</span>
+                </Link>
+              )}
+
+              {userIsAdmin && (
+                <Link
+                  to="/admin"
+                  aria-current={isActive('/admin') ? 'page' : undefined}
+                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    isActive('/admin')
+                      ? 'bg-brand-primary text-white shadow-xs'
+                      : 'text-brand-sky hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <ShieldCheck size={15} aria-hidden="true" />
+                  <span>Administração</span>
+                </Link>
+              )}
+            </nav>
+          )}
+
+          {/* Área do Usuário */}
+          {user && (
+            <div className="flex items-center gap-2">
+              <div className="relative" ref={dropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((prev) => !prev)}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                  aria-label={`Menu do servidor ${user.nome}`}
+                  className="flex items-center gap-2.5 min-h-[42px] pl-2 pr-3 py-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/18 transition-colors cursor-pointer"
+                >
+                  <span className="w-7 h-7 rounded-lg bg-brand-primary text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    {initials}
+                  </span>
+                  <div className="hidden sm:flex flex-col items-start text-left leading-tight max-w-[160px]">
+                    <span className="text-xs font-bold text-white truncate w-full">
+                      {user.nome}
+                    </span>
+                    <span className="text-[11px] text-white/75 truncate w-full">
+                      {USER_ROLE_LABELS[user.role]}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    size={15}
+                    aria-hidden="true"
+                    className={`text-white/80 transition-transform ${menuOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50"
+                  >
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
+                      <p className="text-xs font-bold text-slate-900 truncate">{user.nome}</p>
+                      <p className="text-[11px] text-slate-600 truncate mt-0.5">{user.email}</p>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 text-brand-dark border border-blue-200 text-[11px] font-semibold">
+                          {USER_ROLE_LABELS[user.role]}
+                        </span>
+                        {accessibleDepartments.map((dept) => (
+                          <span
+                            key={dept}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold uppercase"
+                          >
+                            {dept}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-2">
+                        Ambiente:{' '}
+                        <strong className="font-semibold text-slate-700">
+                          {provider === 'firebase' ? 'Firebase (Produção)' : 'Local (Demonstração)'}
+                        </strong>
+                      </p>
+                    </div>
+
+                    <div className="p-1.5 space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={openPasswordModal}
+                        className="w-full min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <KeyRound size={15} aria-hidden="true" />
+                        <span>Alterar minha senha</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleLogout}
+                        className="w-full min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <LogOut size={15} aria-hidden="true" />
+                        <span>Sair do Portal</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Botão Mobile */}
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen((prev) => !prev)}
+                aria-expanded={mobileNavOpen}
+                aria-label="Abrir menu de navegação"
+                className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Menu Mobile Expandido */}
+        {user && mobileNavOpen && (
+          <nav
+            aria-label="Navegação mobile"
+            className="md:hidden pb-4 pt-2 border-t border-white/15 flex flex-col gap-1"
+          >
+            <Link
+              to="/"
+              className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
+                isActive('/') ? 'bg-white/20 text-white' : 'text-white/85 hover:bg-white/10'
+              }`}
+            >
+              <Home size={16} aria-hidden="true" />
+              <span>Início (Hub Departamental)</span>
+            </Link>
+
+            {accessibleDepartments.includes('decater') && (
+              <Link
+                to="/decater"
+                className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
+                  isActive('/decater')
+                    ? 'bg-white/20 text-white'
+                    : 'text-white/85 hover:bg-white/10'
+                }`}
+              >
+                <Building2 size={16} aria-hidden="true" />
+                <span>DECATER — Cadastro Territorial</span>
+              </Link>
+            )}
+
+            {accessibleDepartments.includes('degeo') && (
+              <Link
+                to="/degeo"
+                className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
+                  isActive('/degeo') ? 'bg-white/20 text-white' : 'text-white/85 hover:bg-white/10'
+                }`}
+              >
+                <Globe2 size={16} aria-hidden="true" />
+                <span>DEGEO — Geoprocessamento</span>
+              </Link>
+            )}
+
+            {userIsAdmin && (
+              <Link
+                to="/admin"
+                className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
+                  isActive('/admin')
+                    ? 'bg-brand-primary text-white'
+                    : 'text-brand-sky hover:bg-white/10'
+                }`}
+              >
+                <ShieldCheck size={16} aria-hidden="true" />
+                <span>Painel Administrativo</span>
+              </Link>
+            )}
+          </nav>
+        )}
+      </div>
+    </header>
+
+      {/* Modal de Alteração de Senha */}
+      {passwordModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-password-title"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 id="change-password-title" className="text-base font-extrabold text-slate-900">
+                Alterar Minha Senha
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(false)}
+                aria-label="Fechar modal"
+                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="p-6 space-y-4">
+              {pwdFeedback && (
+                <div
+                  role={pwdFeedback.type === 'error' ? 'alert' : 'status'}
+                  className={`p-3 rounded-xl border text-xs font-semibold ${
+                    pwdFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {pwdFeedback.text}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="cp-current"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+                >
+                  Senha Atual *
+                </label>
+                <input
+                  id="cp-current"
+                  type="password"
+                  required
+                  value={currentPwd}
+                  onChange={(e) => setCurrentPwd(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cp-new"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+                >
+                  Nova Senha *
+                </label>
+                <input
+                  id="cp-new"
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Mínimo 6 caracteres"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cp-confirm"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+                >
+                  Confirmar Nova Senha *
+                </label>
+                <input
+                  id="cp-confirm"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalOpen(false)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwdSaving}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                >
+                  {pwdSaving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                  <span>Atualizar Senha</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

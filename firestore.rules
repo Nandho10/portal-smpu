@@ -1,0 +1,566 @@
+rules_version = '2';
+
+// =============================================================================
+// Portal Unificado SMPU — Prefeitura Municipal de Itaquaquecetuba
+// Departamentos: DECATER & DEGEO
+// Cloud Firestore Security Rules (Protótipo — revisar e testar antes de produção)
+// =============================================================================
+//
+// =============================================================================
+// Assumed Data Model
+// =============================================================================
+//
+// Collection: portal_users
+// Document ID: {userId} (MUST match Firebase Auth UID and `uid` field)
+// Fields:
+//   - uid: string (required, immutable, 1..128 chars, == userId)
+//   - nome: string (required, 1..150 chars)
+//   - email: string (required, valid email, 5..254 chars)
+//   - matricula: string | null (optional, 0..50 chars)
+//   - cargo: string | null (optional, 0..150 chars)
+//   - role: string (required, enum: 'admin' | 'gestor' | 'servidor')
+//   - departments: list<string> (required, 0..2 unique items, only 'decater' | 'degeo')
+//   - disabledTools: list<string> (required, 0..20 valid tool slugs/IDs, 1..64 chars each)
+//   - active: bool (required)
+//   - createdAt: timestamp | ISO-8601 string (required, immutable)
+//   - updatedAt: timestamp | ISO-8601 string (required)
+//   - createdBy: string (optional, immutable if present, 1..128 chars, == auth.uid on create)
+//
+// Bootstrap Note (first admin):
+//   Because no non-admin can create `portal_users` documents, create the initial
+//   admin document directly in the Firebase Console or via Admin SDK with:
+//     uid = <Firebase Auth UID>, role = 'admin', active = true,
+//     departments = ['decater', 'degeo'], disabledTools = [],
+//     nome, email, createdAt, updatedAt.
+//
+// PII / Privacy Note:
+//   Active portal users can read `portal_users` so department selectors and
+//   activity forms can resolve colleague names. Because documents also store
+//   institutional `email` and `matricula`, consider splitting public directory
+//   fields (uid, nome, cargo, departments, active) into a separate collection
+//   or denormalizing them if stricter PII isolation is required in production.
+//
+// -----------------------------------------------------------------------------
+//
+// Collection: portal_activities
+// Document ID: {activityId} (auto-generated or deterministic ID)
+// Fields:
+//   - departmentId: string (required, enum: 'decater' | 'degeo', immutable for non-admins)
+//   - data: string (required, YYYY-MM-DD, exact 10 chars)
+//   - atividade: string (required, 1..300 chars)
+//   - origem: string | null (optional, 0..200 chars)
+//   - numero: string | null (optional, 0..100 chars)
+//   - inscricao: string | null (optional, 0..100 chars)
+//   - funcionarioId: string | null (optional, 0..128 chars)
+//   - funcionarioNome: string | null (optional, 0..150 chars)
+//   - status: string (required, enum: 'pendente' | 'em_andamento' | 'concluida' | 'arquivada')
+//   - descricao: string | null (optional, 0..4000 chars)
+//   - observacoes: string | null (optional, 0..4000 chars)
+//   - customFields: map | null (optional, <= 20 entries; keys 1..100 chars;
+//       values null | bool | number | string <= 1000 chars)
+//   - createdAt: timestamp | ISO-8601 string (required, immutable)
+//   - updatedAt: timestamp | ISO-8601 string (required)
+//   - createdBy: string (required, immutable, 1..128 chars, == auth.uid on create)
+//
+// Workflow Note:
+//   Free transitions among the 4 valid `status` values are intentionally
+//   permitted to support spreadsheet-style activity tracking (ActivitySheet),
+//   such as logging already-finished items or reopening completed tasks.
+//
+// -----------------------------------------------------------------------------
+//
+// Collection: portal_tools
+// Document ID: {toolId} (MUST match `id` field)
+// Fields:
+//   - id: string (required, immutable, 1..128 chars, == toolId)
+//   - departmentId: string (required, enum: 'decater' | 'degeo')
+//   - slug: string (required, 1..64 chars, lowercase alphanumeric with '-' or '_')
+//   - name: string (required, 1..120 chars)
+//   - description: string (required, 0..1000 chars)
+//   - integrationMode: string (required, enum: 'internal' | 'embed' | 'external')
+//   - routeOrUrl: string (required, 0..2048 chars; safe internal route for 'internal',
+//       or empty / http(s) URL for 'embed' | 'external')
+//   - enabled: bool (required)
+//   - sortOrder: number (required, 0..10000)
+//   - updatedAt: timestamp | ISO-8601 string (required)
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Authentication & RBAC Helper Functions
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasPortalUserDoc() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/portal_users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/portal_users/$(request.auth.uid)).data;
+    }
+
+    function isActivePortalUser() {
+      return hasPortalUserDoc() && currentUserData().active == true;
+    }
+
+    function isAdmin() {
+      return isActivePortalUser() && currentUserData().role == 'admin';
+    }
+
+    function isGestor() {
+      return isActivePortalUser() && currentUserData().role == 'gestor';
+    }
+
+    // Active admins short-circuit to true (allowing unfiltered cross-department
+    // queries), while non-admins must hold `deptId` in their `departments` list.
+    function hasDepartmentAccess(deptId) {
+      return isActivePortalUser() &&
+             (currentUserData().role == 'admin' ||
+              (currentUserData().departments is list &&
+               deptId in currentUserData().departments));
+    }
+
+    // Prevent an active admin from accidentally demoting or deactivating
+    // their own account and locking administration out of the portal.
+    function isNotSelfDemotionOrDeactivation(userId) {
+      return !isOwner(userId) ||
+             (request.resource.data.role == 'admin' &&
+              request.resource.data.active == true);
+    }
+
+    // =========================================================================
+    // Generic Schema & Validation Helper Functions
+    // =========================================================================
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function uidUnchanged(userId) {
+      return request.resource.data.uid is string &&
+             request.resource.data.uid == userId;
+    }
+
+    function uidNotModified() {
+      return request.resource.data.uid == resource.data.uid;
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 5 &&
+             email.size() <= 254 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 2048 &&
+             (url.matches('^https://\\S+$') || url.matches('^http://\\S+$'));
+    }
+
+    function isValidInternalRoute(path) {
+      return path is string &&
+             path.size() >= 1 &&
+             path.size() <= 512 &&
+             !path.matches('.*\\.\\..*') &&
+             path.matches('^/([^/][a-zA-Z0-9/_.?=&%#-]*)?$');
+    }
+
+    function isValidRouteOrUrl(mode, value) {
+      return value is string &&
+             value.size() <= 2048 &&
+             (
+               (mode == 'internal' && isValidInternalRoute(value)) ||
+               ((mode == 'embed' || mode == 'external') &&
+                (value == '' || isValidUrl(value)))
+             );
+    }
+
+    // Validates YYYY-MM-DD calendar format (format check; leap years/30-day
+    // month boundaries should also be validated in application logic).
+    function isValidDateYYYYMMDD(dateStr) {
+      return dateStr is string &&
+             dateStr.size() == 10 &&
+             dateStr.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$');
+    }
+
+    function isValidIsoDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() >= 19 &&
+             dateStr.size() <= 40 &&
+             dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?$');
+    }
+
+    // Supports both Firestore serverTimestamp() (preferred) and ISO-8601 strings
+    // used by dual local/Firebase repository models.
+    function isValidTimestampOrIsoDate(val) {
+      return val is timestamp || isValidIsoDateString(val);
+    }
+
+    // When a native Firestore timestamp is sent on create/update, enforce a
+    // +/- 5 minute window around server request.time to prevent backdating.
+    function isRecentIfTimestamp(val) {
+      return !(val is timestamp) ||
+             (val >= request.time - duration.value(5, 'm') &&
+              val <= request.time + duration.value(5, 'm'));
+    }
+
+    // =========================================================================
+    // Domain Enum & Deep Collection Validators
+    // =========================================================================
+
+    function isValidDepartmentId(deptId) {
+      return deptId is string && deptId in ['decater', 'degeo'];
+    }
+
+    function isValidRole(role) {
+      return role is string && role in ['admin', 'gestor', 'servidor'];
+    }
+
+    function isValidActivityStatus(status) {
+      return status is string &&
+             status in ['pendente', 'em_andamento', 'concluida', 'arquivada'];
+    }
+
+    function isValidIntegrationMode(mode) {
+      return mode is string && mode in ['internal', 'embed', 'external'];
+    }
+
+    function isValidDepartmentsList(depts) {
+      return depts is list &&
+             depts.size() <= 2 &&
+             depts.hasOnly(['decater', 'degeo']) &&
+             depts.toSet().size() == depts.size();
+    }
+
+    function isValidToolIdentifier(idOrSlug) {
+      return idOrSlug is string &&
+             idOrSlug.size() >= 1 &&
+             idOrSlug.size() <= 64 &&
+             idOrSlug.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isValidToolSlug(slug) {
+      return slug is string &&
+             slug.size() >= 1 &&
+             slug.size() <= 64 &&
+             slug.matches('^[a-z0-9][a-z0-9_-]*$');
+    }
+
+    // Deep inspection of up to 20 tool slugs/IDs in `disabledTools`.
+    function isValidDisabledToolsList(tools) {
+      return tools is list &&
+             tools.size() <= 20 &&
+             (tools.size() < 1 || isValidToolIdentifier(tools[0])) &&
+             (tools.size() < 2 || isValidToolIdentifier(tools[1])) &&
+             (tools.size() < 3 || isValidToolIdentifier(tools[2])) &&
+             (tools.size() < 4 || isValidToolIdentifier(tools[3])) &&
+             (tools.size() < 5 || isValidToolIdentifier(tools[4])) &&
+             (tools.size() < 6 || isValidToolIdentifier(tools[5])) &&
+             (tools.size() < 7 || isValidToolIdentifier(tools[6])) &&
+             (tools.size() < 8 || isValidToolIdentifier(tools[7])) &&
+             (tools.size() < 9 || isValidToolIdentifier(tools[8])) &&
+             (tools.size() < 10 || isValidToolIdentifier(tools[9])) &&
+             (tools.size() < 11 || isValidToolIdentifier(tools[10])) &&
+             (tools.size() < 12 || isValidToolIdentifier(tools[11])) &&
+             (tools.size() < 13 || isValidToolIdentifier(tools[12])) &&
+             (tools.size() < 14 || isValidToolIdentifier(tools[13])) &&
+             (tools.size() < 15 || isValidToolIdentifier(tools[14])) &&
+             (tools.size() < 16 || isValidToolIdentifier(tools[15])) &&
+             (tools.size() < 17 || isValidToolIdentifier(tools[16])) &&
+             (tools.size() < 18 || isValidToolIdentifier(tools[17])) &&
+             (tools.size() < 19 || isValidToolIdentifier(tools[18])) &&
+             (tools.size() < 20 || isValidToolIdentifier(tools[19]));
+    }
+
+    function isValidCustomFieldKey(k) {
+      return k is string && k.size() >= 1 && k.size() <= 100;
+    }
+
+    function isValidCustomFieldValue(v) {
+      return v == null ||
+             v is bool ||
+             isNumber(v) ||
+             (v is string && v.size() <= 1000);
+    }
+
+    function isValidCustomFieldKeys(keys) {
+      return (keys.size() < 1 || isValidCustomFieldKey(keys[0])) &&
+             (keys.size() < 2 || isValidCustomFieldKey(keys[1])) &&
+             (keys.size() < 3 || isValidCustomFieldKey(keys[2])) &&
+             (keys.size() < 4 || isValidCustomFieldKey(keys[3])) &&
+             (keys.size() < 5 || isValidCustomFieldKey(keys[4])) &&
+             (keys.size() < 6 || isValidCustomFieldKey(keys[5])) &&
+             (keys.size() < 7 || isValidCustomFieldKey(keys[6])) &&
+             (keys.size() < 8 || isValidCustomFieldKey(keys[7])) &&
+             (keys.size() < 9 || isValidCustomFieldKey(keys[8])) &&
+             (keys.size() < 10 || isValidCustomFieldKey(keys[9])) &&
+             (keys.size() < 11 || isValidCustomFieldKey(keys[10])) &&
+             (keys.size() < 12 || isValidCustomFieldKey(keys[11])) &&
+             (keys.size() < 13 || isValidCustomFieldKey(keys[12])) &&
+             (keys.size() < 14 || isValidCustomFieldKey(keys[13])) &&
+             (keys.size() < 15 || isValidCustomFieldKey(keys[14])) &&
+             (keys.size() < 16 || isValidCustomFieldKey(keys[15])) &&
+             (keys.size() < 17 || isValidCustomFieldKey(keys[16])) &&
+             (keys.size() < 18 || isValidCustomFieldKey(keys[17])) &&
+             (keys.size() < 19 || isValidCustomFieldKey(keys[18])) &&
+             (keys.size() < 20 || isValidCustomFieldKey(keys[19]));
+    }
+
+    function isValidCustomFieldValues(vals) {
+      return (vals.size() < 1 || isValidCustomFieldValue(vals[0])) &&
+             (vals.size() < 2 || isValidCustomFieldValue(vals[1])) &&
+             (vals.size() < 3 || isValidCustomFieldValue(vals[2])) &&
+             (vals.size() < 4 || isValidCustomFieldValue(vals[3])) &&
+             (vals.size() < 5 || isValidCustomFieldValue(vals[4])) &&
+             (vals.size() < 6 || isValidCustomFieldValue(vals[5])) &&
+             (vals.size() < 7 || isValidCustomFieldValue(vals[6])) &&
+             (vals.size() < 8 || isValidCustomFieldValue(vals[7])) &&
+             (vals.size() < 9 || isValidCustomFieldValue(vals[8])) &&
+             (vals.size() < 10 || isValidCustomFieldValue(vals[9])) &&
+             (vals.size() < 11 || isValidCustomFieldValue(vals[10])) &&
+             (vals.size() < 12 || isValidCustomFieldValue(vals[11])) &&
+             (vals.size() < 13 || isValidCustomFieldValue(vals[12])) &&
+             (vals.size() < 14 || isValidCustomFieldValue(vals[13])) &&
+             (vals.size() < 15 || isValidCustomFieldValue(vals[14])) &&
+             (vals.size() < 16 || isValidCustomFieldValue(vals[15])) &&
+             (vals.size() < 17 || isValidCustomFieldValue(vals[16])) &&
+             (vals.size() < 18 || isValidCustomFieldValue(vals[17])) &&
+             (vals.size() < 19 || isValidCustomFieldValue(vals[18])) &&
+             (vals.size() < 20 || isValidCustomFieldValue(vals[19]));
+    }
+
+    function isValidOptionalCustomFields(data) {
+      return !('customFields' in data) ||
+             data.customFields == null ||
+             (data.customFields is map &&
+              data.customFields.size() <= 20 &&
+              isValidCustomFieldKeys(data.customFields.keys()) &&
+              isValidCustomFieldValues(data.customFields.values()));
+    }
+
+    // =========================================================================
+    // Domain Validators (Mandatory in BOTH create and update rules)
+    // =========================================================================
+
+    function isValidPortalUser(data, userId) {
+      return hasOnlyAllowedFields([
+               'uid', 'nome', 'email', 'matricula', 'cargo',
+               'role', 'departments', 'disabledTools', 'active',
+               'createdAt', 'updatedAt', 'createdBy'
+             ]) &&
+             hasRequiredFields([
+               'uid', 'nome', 'email', 'role', 'departments',
+               'disabledTools', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             uidUnchanged(userId) &&
+             isNonEmptyString(data.uid, 128) &&
+             isNonEmptyString(data.nome, 150) &&
+             isValidEmail(data.email) &&
+             isValidOptionalString(data, 'matricula', 50) &&
+             isValidOptionalString(data, 'cargo', 150) &&
+             isValidRole(data.role) &&
+             isValidDepartmentsList(data.departments) &&
+             isValidDisabledToolsList(data.disabledTools) &&
+             data.active is bool &&
+             isValidTimestampOrIsoDate(data.createdAt) &&
+             isValidTimestampOrIsoDate(data.updatedAt) &&
+             (!('createdBy' in data) || isNonEmptyString(data.createdBy, 128));
+    }
+
+    function isValidPortalActivity(data) {
+      return hasOnlyAllowedFields([
+               'departmentId', 'data', 'atividade', 'origem', 'numero',
+               'inscricao', 'funcionarioId', 'funcionarioNome', 'status',
+               'descricao', 'observacoes', 'customFields',
+               'createdAt', 'updatedAt', 'createdBy'
+             ]) &&
+             hasRequiredFields([
+               'departmentId', 'data', 'atividade', 'status',
+               'createdAt', 'updatedAt', 'createdBy'
+             ]) &&
+             isValidDepartmentId(data.departmentId) &&
+             isValidDateYYYYMMDD(data.data) &&
+             isNonEmptyString(data.atividade, 300) &&
+             isValidOptionalString(data, 'origem', 200) &&
+             isValidOptionalString(data, 'numero', 100) &&
+             isValidOptionalString(data, 'inscricao', 100) &&
+             isValidOptionalString(data, 'funcionarioId', 128) &&
+             isValidOptionalString(data, 'funcionarioNome', 150) &&
+             isValidActivityStatus(data.status) &&
+             isValidOptionalString(data, 'descricao', 4000) &&
+             isValidOptionalString(data, 'observacoes', 4000) &&
+             isValidOptionalCustomFields(data) &&
+             isValidTimestampOrIsoDate(data.createdAt) &&
+             isValidTimestampOrIsoDate(data.updatedAt) &&
+             isNonEmptyString(data.createdBy, 128);
+    }
+
+    function isValidPortalTool(data, toolId) {
+      return hasOnlyAllowedFields([
+               'id', 'departmentId', 'slug', 'name', 'description',
+               'integrationMode', 'routeOrUrl', 'enabled', 'sortOrder',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'id', 'departmentId', 'slug', 'name', 'description',
+               'integrationMode', 'routeOrUrl', 'enabled', 'sortOrder',
+               'updatedAt'
+             ]) &&
+             isNonEmptyString(data.id, 128) &&
+             data.id == toolId &&
+             isValidDepartmentId(data.departmentId) &&
+             isValidToolSlug(data.slug) &&
+             isNonEmptyString(data.name, 120) &&
+             isBoundedString(data.description, 1000) &&
+             isValidIntegrationMode(data.integrationMode) &&
+             isValidRouteOrUrl(data.integrationMode, data.routeOrUrl) &&
+             data.enabled is bool &&
+             isNumber(data.sortOrder) &&
+             data.sortOrder >= 0 &&
+             data.sortOrder <= 10000 &&
+             isValidTimestampOrIsoDate(data.updatedAt);
+    }
+
+    // =========================================================================
+    // Collection 1: portal_users/{userId}
+    // =========================================================================
+    match /portal_users/{userId} {
+      // Any authenticated user can read their own profile document (including
+      // inactive or unprovisioned users so the UI can show account status).
+      // Active portal users can read colleagues for department selectors/filters.
+      allow read: if isOwner(userId) || isActivePortalUser();
+
+      // Only active admins can create user profiles (prevents self-escalation).
+      allow create: if isAdmin() &&
+                       isValidPortalUser(request.resource.data, userId) &&
+                       (!('createdBy' in request.resource.data) ||
+                        request.resource.data.createdBy == request.auth.uid) &&
+                       isRecentIfTimestamp(request.resource.data.createdAt) &&
+                       isRecentIfTimestamp(request.resource.data.updatedAt);
+
+      // Only active admins can update user profiles; immutable identity/audit
+      // fields are locked and admins cannot accidentally demote/deactivate themselves.
+      allow update: if isAdmin() &&
+                       isValidPortalUser(request.resource.data, userId) &&
+                       uidNotModified() &&
+                       areImmutableFieldsUnchanged(['uid', 'createdAt', 'createdBy']) &&
+                       isNotSelfDemotionOrDeactivation(userId) &&
+                       isRecentIfTimestamp(request.resource.data.updatedAt);
+
+      // Only active admins can delete other users (cannot self-delete).
+      allow delete: if isAdmin() && !isOwner(userId);
+    }
+
+    // =========================================================================
+    // Collection 2: portal_activities/{activityId}
+    // =========================================================================
+    match /portal_activities/{activityId} {
+      // Scoped strictly to active users with access to the activity's department.
+      // Admins can also run cross-department queries across all activities.
+      allow read: if hasDepartmentAccess(resource.data.departmentId);
+
+      // Active users with department access can create activities attributed to themselves.
+      allow create: if hasDepartmentAccess(request.resource.data.departmentId) &&
+                       isValidPortalActivity(request.resource.data) &&
+                       request.resource.data.createdBy == request.auth.uid &&
+                       isRecentIfTimestamp(request.resource.data.createdAt) &&
+                       isRecentIfTimestamp(request.resource.data.updatedAt);
+
+      // Active users with access to the existing department can update activities.
+      // Non-admins cannot move an activity to another department, and authorship
+      // (`createdBy`, `createdAt`) is immutable for all roles.
+      allow update: if hasDepartmentAccess(resource.data.departmentId) &&
+                       isValidPortalActivity(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt', 'createdBy']) &&
+                       (request.resource.data.departmentId == resource.data.departmentId ||
+                        isAdmin()) &&
+                       isRecentIfTimestamp(request.resource.data.updatedAt);
+
+      // Active admins can delete any activity; active gestors can delete any
+      // activity in their departments; active servidores can delete their own.
+      allow delete: if isAdmin() ||
+                       (hasDepartmentAccess(resource.data.departmentId) &&
+                        (isGestor() || resource.data.createdBy == request.auth.uid));
+    }
+
+    // =========================================================================
+    // Collection 3: portal_tools/{toolId}
+    // =========================================================================
+    match /portal_tools/{toolId} {
+      // Active users can read tools registered for their assigned departments.
+      allow read: if hasDepartmentAccess(resource.data.departmentId);
+
+      // Only active admins can create, update, or remove portal tools.
+      allow create: if isAdmin() &&
+                       isValidPortalTool(request.resource.data, toolId) &&
+                       isRecentIfTimestamp(request.resource.data.updatedAt);
+
+      allow update: if isAdmin() &&
+                       isValidPortalTool(request.resource.data, toolId) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       isRecentIfTimestamp(request.resource.data.updatedAt);
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // Legacy CIM Collections (Co-deployed on `censoimobiliario` project)
+    // =========================================================================
+    // Kept open while the standalone CIM app (which does not yet use Firebase
+    // Auth) remains in use alongside the integrated CIM submodule.
+    // TODO: Tighten both collections to `hasDepartmentAccess('decater')`
+    // (with schema validation) once the standalone CIM app is retired.
+    match /censos/{censoId} {
+      allow read, write: if true;
+    }
+
+    match /bairros/{bairroId} {
+      allow read, write: if true;
+    }
+
+    // =========================================================================
+    // Default Deny
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

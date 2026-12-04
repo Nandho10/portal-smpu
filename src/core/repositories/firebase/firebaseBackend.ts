@@ -1,0 +1,318 @@
+import {
+  EmailAuthProvider,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updatePassword,
+} from 'firebase/auth';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { getFirebaseServices, withSecondaryAuth } from '../../config/firebase';
+import type {
+  ActivityInput,
+  ActivityRecord,
+  CreateUserInput,
+  DepartmentId,
+  ToolDefinition,
+  UpdateUserInput,
+  UserProfile,
+} from '../../types';
+import type { PortalBackend } from '../interfaces';
+
+const COLLECTIONS = {
+  users: 'portal_users',
+  activities: 'portal_activities',
+  tools: 'portal_tools',
+} as const;
+
+async function fetchUserProfile(uid: string): Promise<UserProfile | null> {
+  const { db } = getFirebaseServices();
+  const snap = await getDoc(doc(db, COLLECTIONS.users, uid));
+  if (!snap.exists()) return null;
+  const data = snap.data() as UserProfile;
+  return { ...data, uid: snap.id };
+}
+
+export const firebaseBackend: PortalBackend = {
+  provider: 'firebase',
+
+  auth: {
+    async getCurrentUser() {
+      const { auth } = getFirebaseServices();
+      if (!auth.currentUser) return null;
+      const profile = await fetchUserProfile(auth.currentUser.uid);
+      return profile && profile.active ? profile : null;
+    },
+
+    onAuthStateChange(callback) {
+      const { auth } = getFirebaseServices();
+      return onAuthStateChanged(auth, async (fbUser) => {
+        if (!fbUser) {
+          callback(null);
+          return;
+        }
+        try {
+          const profile = await fetchUserProfile(fbUser.uid);
+          if (!profile || !profile.active) {
+            await firebaseSignOut(auth);
+            callback(null);
+            return;
+          }
+          callback(profile);
+        } catch (err) {
+          console.error('Erro ao carregar perfil RBAC no Firestore:', err);
+          callback(null);
+        }
+      });
+    },
+
+    async signIn(email, password) {
+      const { auth } = getFirebaseServices();
+      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const profile = await fetchUserProfile(credential.user.uid);
+      if (!profile) {
+        await firebaseSignOut(auth);
+        throw new Error(
+          'Conta autenticada, mas sem perfil cadastrado em portal_users. Solicite liberação ao administrador.'
+        );
+      }
+      if (!profile.active) {
+        await firebaseSignOut(auth);
+        throw new Error('Usuário inativo. Contate o administrador da SMPU.');
+      }
+      return profile;
+    },
+
+    async signOut() {
+      const { auth } = getFirebaseServices();
+      await firebaseSignOut(auth);
+    },
+
+    async sendPasswordReset(email: string) {
+      const { auth } = getFirebaseServices();
+      await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+    },
+
+    async changePassword(currentPassword: string, newPassword: string) {
+      const { auth } = getFirebaseServices();
+      const fbUser = auth.currentUser;
+      if (!fbUser || !fbUser.email) {
+        throw new Error('Sessão expirada. Faça login novamente para alterar sua senha.');
+      }
+      if (newPassword.length < 6) {
+        throw new Error('A nova senha deve possuir no mínimo 6 caracteres.');
+      }
+      const credential = EmailAuthProvider.credential(fbUser.email, currentPassword);
+      await reauthenticateWithCredential(fbUser, credential);
+      await updatePassword(fbUser, newPassword);
+    },
+  },
+
+  users: {
+    async list() {
+      const { db } = getFirebaseServices();
+      const snap = await getDocs(collection(db, COLLECTIONS.users));
+      return snap.docs
+        .map((d) => ({ ...(d.data() as UserProfile), uid: d.id }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    },
+
+    async getById(uid) {
+      return fetchUserProfile(uid);
+    },
+
+    async create(input: CreateUserInput, actorUid: string) {
+      const { db } = getFirebaseServices();
+      const newUid = await withSecondaryAuth(async (secondaryAuth) => {
+        const cred = await createUserWithEmailAndPassword(
+          secondaryAuth,
+          input.email.trim().toLowerCase(),
+          input.password
+        );
+        await firebaseSignOut(secondaryAuth);
+        return cred.user.uid;
+      });
+
+      const now = new Date().toISOString();
+      const departments: DepartmentId[] =
+        input.role === 'admin' ? ['decater', 'degeo'] : Array.from(new Set(input.departments));
+
+      const profile: UserProfile = {
+        uid: newUid,
+        nome: input.nome.trim(),
+        email: input.email.trim().toLowerCase(),
+        matricula: input.matricula?.trim() || '',
+        cargo: input.cargo?.trim() || '',
+        role: input.role,
+        departments,
+        disabledTools: [],
+        active: input.active ?? true,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: actorUid,
+      };
+
+      await setDoc(doc(db, COLLECTIONS.users, newUid), profile);
+      return profile;
+    },
+
+    async update(uid: string, patch: UpdateUserInput) {
+      const { db } = getFirebaseServices();
+      const current = await fetchUserProfile(uid);
+      if (!current) throw new Error('Usuário não encontrado.');
+
+      const nextRole = patch.role ?? current.role;
+      const nextDepartments =
+        nextRole === 'admin'
+          ? (['decater', 'degeo'] as DepartmentId[])
+          : patch.departments
+            ? Array.from(new Set(patch.departments))
+            : current.departments;
+
+      const updated: UserProfile = {
+        ...current,
+        ...patch,
+        role: nextRole,
+        departments: nextDepartments,
+        updatedAt: new Date().toISOString(),
+      };
+
+      await updateDoc(doc(db, COLLECTIONS.users, uid), {
+        nome: updated.nome,
+        matricula: updated.matricula,
+        cargo: updated.cargo,
+        role: updated.role,
+        departments: updated.departments,
+        disabledTools: updated.disabledTools,
+        active: updated.active,
+        updatedAt: updated.updatedAt,
+      });
+
+      return updated;
+    },
+
+    async remove(uid: string) {
+      const { db } = getFirebaseServices();
+      await deleteDoc(doc(db, COLLECTIONS.users, uid));
+    },
+  },
+
+  activities: {
+    async listByDepartment(departmentId: DepartmentId) {
+      const { db } = getFirebaseServices();
+      const q = query(
+        collection(db, COLLECTIONS.activities),
+        where('departmentId', '==', departmentId)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => ({ ...(d.data() as Omit<ActivityRecord, 'id'>), id: d.id }))
+        .sort((a, b) => {
+          if (a.data !== b.data) return b.data.localeCompare(a.data);
+          return b.createdAt.localeCompare(a.createdAt);
+        });
+    },
+
+    async create(input: ActivityInput, actorUid: string) {
+      const { db } = getFirebaseServices();
+      const now = new Date().toISOString();
+      const payload = {
+        ...input,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: actorUid,
+      };
+      const ref = await addDoc(collection(db, COLLECTIONS.activities), payload);
+      return { ...payload, id: ref.id };
+    },
+
+    async update(id: string, patch: Partial<ActivityInput>) {
+      const { db } = getFirebaseServices();
+      const ref = doc(db, COLLECTIONS.activities, id);
+      const updatedAt = new Date().toISOString();
+      await updateDoc(ref, { ...patch, updatedAt });
+      const snap = await getDoc(ref);
+      return { ...(snap.data() as Omit<ActivityRecord, 'id'>), id: snap.id };
+    },
+
+    async remove(id: string) {
+      const { db } = getFirebaseServices();
+      await deleteDoc(doc(db, COLLECTIONS.activities, id));
+    },
+  },
+
+  tools: {
+    async listAll(defaults: ToolDefinition[]) {
+      const { db } = getFirebaseServices();
+      const snap = await getDocs(collection(db, COLLECTIONS.tools));
+      const map = new Map<string, ToolDefinition>();
+      defaults.forEach((tool) => map.set(tool.id, tool));
+      snap.docs.forEach((d) => {
+        const data = d.data() as Partial<ToolDefinition>;
+        const base = map.get(d.id);
+        map.set(d.id, {
+          id: d.id,
+          departmentId: data.departmentId ?? base?.departmentId ?? 'decater',
+          slug: data.slug ?? base?.slug ?? d.id,
+          name: data.name ?? base?.name ?? d.id,
+          shortName: base?.shortName ?? data.name ?? d.id,
+          description: data.description ?? base?.description ?? '',
+          category: base?.category ?? 'Ferramenta Departamental',
+          iconName: base?.iconName ?? 'wrench',
+          integrationMode: data.integrationMode ?? base?.integrationMode ?? 'external',
+          routeOrUrl: data.routeOrUrl ?? base?.routeOrUrl ?? '',
+          enabled: data.enabled ?? base?.enabled ?? true,
+          badge: base?.badge,
+          sortOrder: data.sortOrder ?? base?.sortOrder ?? 10,
+          isCore: base?.isCore ?? false,
+        });
+      });
+      return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
+    },
+
+    async upsert(tool: ToolDefinition) {
+      const { db } = getFirebaseServices();
+      // Serializa estritamente os campos validados por firestore.rules
+      await setDoc(doc(db, COLLECTIONS.tools, tool.id), {
+        id: tool.id,
+        departmentId: tool.departmentId,
+        slug: tool.slug,
+        name: tool.name,
+        description: tool.description,
+        integrationMode: tool.integrationMode,
+        routeOrUrl: tool.routeOrUrl,
+        enabled: tool.enabled,
+        sortOrder: tool.sortOrder,
+        updatedAt: new Date().toISOString(),
+      });
+      return tool;
+    },
+
+    async toggleEnabled(toolId: string, enabled: boolean, defaults: ToolDefinition[]) {
+      const all = await this.listAll(defaults);
+      const target = all.find((t) => t.id === toolId);
+      if (!target) throw new Error('Ferramenta não encontrada.');
+      const updated: ToolDefinition = { ...target, enabled };
+      await this.upsert(updated);
+      return updated;
+    },
+
+    async remove(toolId: string) {
+      const { db } = getFirebaseServices();
+      await deleteDoc(doc(db, COLLECTIONS.tools, toolId));
+    },
+  },
+};

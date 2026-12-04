@@ -1,0 +1,88 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, ExternalLink, Settings2 } from 'lucide-react';
+import type { ToolDefinition } from '../../core/types';
+import { ToolIcon } from './ToolIcon';
+
+interface ToolCardProps {
+  tool: ToolDefinition;
+  canAdminConfigure?: boolean;
+}
+
+const MODE_LABELS: Record<ToolDefinition['integrationMode'], string> = {
+  internal: 'Módulo Nativo',
+  embed: 'Integrado no Portal',
+  external: 'Aplicação Externa',
+};
+
+export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = false }) => {
+  const hasTarget = Boolean(tool.routeOrUrl?.trim());
+  const internalPath = `/${tool.departmentId}/ferramentas/${tool.slug}`;
+
+  return (
+    <article className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-brand-primary/40 transition-all flex flex-col justify-between p-6">
+      <div>
+        <div className="flex items-start justify-between gap-3">
+          <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
+            <ToolIcon name={tool.iconName} size={23} />
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold">
+              {MODE_LABELS[tool.integrationMode]}
+            </span>
+            {tool.badge && tool.badge !== MODE_LABELS[tool.integrationMode] && (
+              <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-blue-50 text-brand-primary border border-blue-200 text-[11px] font-bold">
+                {tool.badge}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <p className="mt-4 text-[11px] font-bold uppercase tracking-wider text-brand-primary">
+          {tool.category}
+        </p>
+        <h3 className="mt-1 text-base font-extrabold text-slate-900">{tool.name}</h3>
+        <p className="mt-2 text-sm text-slate-600 leading-relaxed">{tool.description}</p>
+      </div>
+
+      <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-3 flex-wrap">
+        {tool.integrationMode === 'external' ? (
+          hasTarget ? (
+            <a
+              href={tool.routeOrUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+            >
+              <span>Abrir Ferramenta</span>
+              <ExternalLink size={14} aria-hidden="true" />
+            </a>
+          ) : (
+            <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
+              URL pendente de configuração
+            </span>
+          )
+        ) : (
+          <Link
+            to={internalPath}
+            className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+          >
+            <span>Abrir no Portal</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        )}
+
+        {canAdminConfigure && (
+          <Link
+            to="/admin?tab=tools"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-brand-dark transition-colors"
+          >
+            <Settings2 size={14} aria-hidden="true" />
+            <span>Configurar</span>
+          </Link>
+        )}
+      </div>
+    </article>
+  );
+};
