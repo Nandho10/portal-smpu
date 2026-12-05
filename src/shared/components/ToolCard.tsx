@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ExternalLink, Settings2 } from 'lucide-react';
 import type { ToolDefinition } from '../../core/types';
 import { ToolIcon } from './ToolIcon';
+import { isSafeToolTarget } from '../utils/safeUrl';
 
 interface ToolCardProps {
   tool: ToolDefinition;
@@ -16,7 +17,8 @@ const MODE_LABELS: Record<ToolDefinition['integrationMode'], string> = {
 };
 
 export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = false }) => {
-  const hasTarget = Boolean(tool.routeOrUrl?.trim());
+  const hasTarget =
+    Boolean(tool.routeOrUrl?.trim()) && isSafeToolTarget(tool.routeOrUrl, false);
   const internalPath = `/${tool.departmentId}/ferramentas/${tool.slug}`;
 
   return (

@@ -1,9 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUpDown,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Clock,
   Download,
@@ -12,6 +15,7 @@ import {
   Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   UploadCloud,
@@ -29,6 +33,7 @@ import {
   type DepartmentModuleConfig,
 } from '../../../core/types';
 import { exportActivitiesToCsv, exportActivitiesToXlsx } from '../../utils/exportActivities';
+import { Modal } from '../Modal';
 import { ImportActivitiesModal } from './ImportActivitiesModal';
 
 interface ActivitySheetProps {
@@ -53,20 +58,28 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const [records, setRecords] = useState<ActivityRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [exportingXlsx, setExportingXlsx] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [updatingStatusIds, setUpdatingStatusIds] = useState<Record<string, boolean>>({});
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Filtros
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearch = useDeferredValue(searchTerm);
   const [statusFilter, setStatusFilter] = useState<ActivityStatus | 'all'>('all');
   const [servidorFilter, setServidorFilter] = useState<string>('all');
   const [onlyMine, setOnlyMine] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
-  // Ordenação
+  // Ordenação e Paginação
   const [sortField, setSortField] = useState<SortField>('data');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
 
   // Linha rápida inline no topo da planilha
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -93,12 +106,17 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const loadActivities = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const list = await portalBackend.activities.listByDepartment(config.id);
       setRecords(list);
     } catch (err) {
       console.error('Erro ao carregar atividades:', err);
-      setFeedback({ type: 'error', text: 'Não foi possível carregar os registros de atividades.' });
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar os registros de atividades.'
+      );
     } finally {
       setLoading(false);
     }
@@ -109,6 +127,14 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   }, [loadActivities]);
 
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     setQuickForm((prev) => ({
       ...prev,
       departmentId: config.id,
@@ -117,12 +143,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }));
   }, [config.id, user?.uid, user?.nome]);
 
-  const showToast = (type: 'success' | 'error', text: string) => {
+  const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
       setFeedback((curr) => (curr?.text === text ? null : curr));
-    }, 3500);
-  };
+    }, 4000);
+  }, []);
 
   const uniqueServidores = useMemo(() => {
     const names = new Set<string>();
@@ -133,7 +162,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   }, [records]);
 
   const filteredRecords = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
 
     return records
       .filter((row) => {
@@ -169,7 +198,19 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         const cmp = valA.localeCompare(valB, 'pt-BR', { numeric: true });
         return sortDir === 'asc' ? cmp : -cmp;
       });
-  }, [records, searchTerm, statusFilter, servidorFilter, onlyMine, user, dateFrom, dateTo, sortField, sortDir]);
+  }, [records, deferredSearch, statusFilter, servidorFilter, onlyMine, user, dateFrom, dateTo, sortField, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [deferredSearch, statusFilter, servidorFilter, onlyMine, dateFrom, dateTo, sortField, sortDir, pageSize]);
+
+  const paginatedRecords = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredRecords.slice(start, start + pageSize);
+  }, [filteredRecords, safePage, pageSize]);
 
   const stats = useMemo(() => {
     const total = filteredRecords.length;
@@ -247,12 +288,19 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   };
 
   const handleInlineStatusChange = async (record: ActivityRecord, nextStatus: ActivityStatus) => {
-    if (record.status === nextStatus) return;
+    if (record.status === nextStatus || updatingStatusIds[record.id]) return;
+    setUpdatingStatusIds((prev) => ({ ...prev, [record.id]: true }));
     try {
       const updated = await portalBackend.activities.update(record.id, { status: nextStatus });
       setRecords((prev) => prev.map((r) => (r.id === record.id ? updated : r)));
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao atualizar status.');
+    } finally {
+      setUpdatingStatusIds((prev) => {
+        const next = { ...prev };
+        delete next[record.id];
+        return next;
+      });
     }
   };
 
@@ -302,6 +350,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   };
 
   const handleConfirmDelete = async (id: string) => {
+    if (deletingId) return;
+    setDeletingId(id);
     try {
       await portalBackend.activities.remove(id);
       setRecords((prev) => prev.filter((r) => r.id !== id));
@@ -309,16 +359,14 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       showToast('success', 'Registro removido da planilha.');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao remover registro.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
   const handleBulkImport = async (rows: ActivityInput[]) => {
-    if (!user) return;
-    const createdList: ActivityRecord[] = [];
-    for (const row of rows) {
-      const created = await portalBackend.activities.create(row, user.uid);
-      createdList.push(created);
-    }
+    if (!user || rows.length === 0) return;
+    const createdList = await portalBackend.activities.createBatch(rows, user.uid);
     setRecords((prev) =>
       [...createdList, ...prev].sort((a, b) => {
         if (a.data !== b.data) return b.data.localeCompare(a.data);
@@ -329,6 +377,29 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       'success',
       `${createdList.length} ${createdList.length === 1 ? 'registro importado' : 'registros importados'} com sucesso.`
     );
+  };
+
+  const handleExportXlsx = async () => {
+    if (filteredRecords.length === 0 || exportingXlsx) return;
+    setExportingXlsx(true);
+    try {
+      await exportActivitiesToXlsx(filteredRecords, config.sigla, config.extraColumns);
+    } catch (err) {
+      console.error('Erro ao exportar Excel:', err);
+      showToast('error', 'Não foi possível gerar o arquivo Excel. Tente novamente.');
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (filteredRecords.length === 0) return;
+    try {
+      exportActivitiesToCsv(filteredRecords, config.sigla, config.extraColumns);
+    } catch (err) {
+      console.error('Erro ao exportar CSV:', err);
+      showToast('error', 'Não foi possível gerar o arquivo CSV. Tente novamente.');
+    }
   };
 
   const activityDatalistId = `activities-list-${config.id}`;
@@ -351,7 +422,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       {/* Notificação discreta */}
       {feedback && (
         <div
-          role="status"
+          role={feedback.type === 'error' ? 'alert' : 'status'}
           aria-live="polite"
           className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
             feedback.type === 'success'
@@ -364,66 +435,98 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             type="button"
             onClick={() => setFeedback(null)}
             aria-label="Fechar aviso"
-            className="p-1 rounded hover:bg-black/5 cursor-pointer"
+            className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
           >
-            <X size={14} />
+            <X size={14} aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Indicadores de Produtividade */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
-            <ClipboardList size={20} aria-hidden="true" />
+      {/* Faixa de Resumo Interativa (filtra rapidamente por status) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3" role="group" aria-label="Resumo e filtro rápido por status">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('all')}
+          aria-pressed={statusFilter === 'all'}
+          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+            statusFilter === 'all'
+              ? 'bg-blue-50/70 border-brand-primary/50 shadow-2xs'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
+              <ClipboardList size={16} aria-hidden="true" />
+            </span>
+            <span className="text-xs font-bold text-slate-700 truncate">Total Exibido</span>
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Registros Exibidos
-            </p>
-            <p className="text-2xl font-extrabold text-slate-900 tabular-nums">{stats.total}</p>
-          </div>
-        </div>
+          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+            {stats.total}
+          </span>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
-            <Clock size={20} aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => setStatusFilter((prev) => (prev === 'em_andamento' ? 'all' : 'em_andamento'))}
+          aria-pressed={statusFilter === 'em_andamento'}
+          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+            statusFilter === 'em_andamento'
+              ? 'bg-sky-50 border-brand-primary/50 shadow-2xs'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
+              <Clock size={16} aria-hidden="true" />
+            </span>
+            <span className="text-xs font-bold text-slate-700 truncate">Em Andamento</span>
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Em Andamento
-            </p>
-            <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
-              {stats.emAndamento}
-            </p>
-          </div>
-        </div>
+          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+            {stats.emAndamento}
+          </span>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Filter size={20} aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => setStatusFilter((prev) => (prev === 'pendente' ? 'all' : 'pendente'))}
+          aria-pressed={statusFilter === 'pendente'}
+          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+            statusFilter === 'pendente'
+              ? 'bg-amber-50 border-amber-400 shadow-2xs'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Filter size={16} aria-hidden="true" />
+            </span>
+            <span className="text-xs font-bold text-slate-700 truncate">Pendentes</span>
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Pendentes
-            </p>
-            <p className="text-2xl font-extrabold text-slate-900 tabular-nums">{stats.pendentes}</p>
-          </div>
-        </div>
+          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+            {stats.pendentes}
+          </span>
+        </button>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-            <CheckCircle2 size={20} aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => setStatusFilter((prev) => (prev === 'concluida' ? 'all' : 'concluida'))}
+          aria-pressed={statusFilter === 'concluida'}
+          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+            statusFilter === 'concluida'
+              ? 'bg-emerald-50 border-emerald-400 shadow-2xs'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+              <CheckCircle2 size={16} aria-hidden="true" />
+            </span>
+            <span className="text-xs font-bold text-slate-700 truncate">Concluídas</span>
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Concluídas
-            </p>
-            <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
-              {stats.concluidas}
-            </p>
-          </div>
-        </div>
+          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+            {stats.concluidas}
+          </span>
+        </button>
       </div>
 
       {/* Painel da Planilha */}
@@ -440,11 +543,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap" data-print-hide="true">
             <button
               type="button"
               onClick={() => setShowQuickAdd((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               {showQuickAdd ? <X size={15} /> : <Plus size={15} />}
               <span>{showQuickAdd ? 'Fechar Formulário' : 'Nova Atividade'}</span>
@@ -453,7 +556,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             <button
               type="button"
               onClick={() => setShowImportModal(true)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold transition-colors cursor-pointer"
             >
               <UploadCloud size={15} aria-hidden="true" />
               <span>Importar Planilha</span>
@@ -461,19 +564,23 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
             <button
               type="button"
-              onClick={() => exportActivitiesToXlsx(filteredRecords, config.sigla, config.extraColumns)}
-              disabled={filteredRecords.length === 0}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+              onClick={handleExportXlsx}
+              disabled={filteredRecords.length === 0 || exportingXlsx}
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
             >
-              <FileSpreadsheet size={15} className="text-emerald-700" aria-hidden="true" />
-              <span>Exportar Excel</span>
+              {exportingXlsx ? (
+                <Loader2 size={15} className="animate-spin text-emerald-700" aria-hidden="true" />
+              ) : (
+                <FileSpreadsheet size={15} className="text-emerald-700" aria-hidden="true" />
+              )}
+              <span>{exportingXlsx ? 'Exportando...' : 'Exportar Excel'}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => exportActivitiesToCsv(filteredRecords, config.sigla, config.extraColumns)}
+              onClick={handleExportCsv}
               disabled={filteredRecords.length === 0}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
             >
               <Download size={15} className="text-brand-dark" aria-hidden="true" />
               <span>Exportar CSV</span>
@@ -667,19 +774,42 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   >
                     {col.label}
                   </label>
-                  <input
-                    id={`qa-extra-${col.key}`}
-                    type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
-                    placeholder={col.placeholder}
-                    value={quickForm.customFields[col.key] || ''}
-                    onChange={(e) =>
-                      setQuickForm((p) => ({
-                        ...p,
-                        customFields: { ...p.customFields, [col.key]: e.target.value },
-                      }))
-                    }
-                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
-                  />
+                  {col.type === 'select' && col.options ? (
+                    <select
+                      id={`qa-extra-${col.key}`}
+                      value={quickForm.customFields[col.key] || ''}
+                      onChange={(e) =>
+                        setQuickForm((p) => ({
+                          ...p,
+                          customFields: { ...p.customFields, [col.key]: e.target.value },
+                        }))
+                      }
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                    >
+                      <option value="">Selecionar...</option>
+                      {col.options.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={`qa-extra-${col.key}`}
+                      type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
+                      placeholder={col.placeholder}
+                      value={quickForm.customFields[col.key] || ''}
+                      onChange={(e) =>
+                        setQuickForm((p) => ({
+                          ...p,
+                          customFields: { ...p.customFields, [col.key]: e.target.value },
+                        }))
+                      }
+                      className={`w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900 placeholder:text-slate-500 ${
+                        col.mono ? 'font-mono' : ''
+                      }`}
+                    />
+                  )}
                 </div>
               ))}
             </div>
@@ -705,10 +835,13 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         )}
 
         {/* Barra de Filtros */}
-        <div className="px-4 sm:px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col gap-3">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+        <div
+          data-print-hide="true"
+          className="px-4 sm:px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col gap-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
             {/* Busca Livre */}
-            <div className="md:col-span-4 relative">
+            <div className="sm:col-span-2 lg:col-span-4 relative">
               <label htmlFor="sheet-search" className="sr-only">
                 Buscar registros
               </label>
@@ -723,12 +856,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Buscar por atividade, protocolo, inscrição, servidor..."
-                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900 placeholder:text-slate-400"
+                className="w-full min-h-[44px] sm:min-h-[38px] pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900 placeholder:text-slate-500"
               />
             </div>
 
             {/* Filtro Status */}
-            <div className="md:col-span-2">
+            <div className="lg:col-span-2">
               <label htmlFor="sheet-status" className="sr-only">
                 Filtrar por status
               </label>
@@ -736,7 +869,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 id="sheet-status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as ActivityStatus | 'all')}
-                className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                className="w-full min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
               >
                 <option value="all">Todos os status</option>
                 <option value="pendente">Pendente</option>
@@ -747,7 +880,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </div>
 
             {/* Filtro Servidor */}
-            <div className="md:col-span-2">
+            <div className="lg:col-span-2">
               <label htmlFor="sheet-servidor" className="sr-only">
                 Filtrar por funcionário
               </label>
@@ -755,7 +888,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 id="sheet-servidor"
                 value={servidorFilter}
                 onChange={(e) => setServidorFilter(e.target.value)}
-                className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                className="w-full min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
               >
                 <option value="all">Todos os servidores</option>
                 {uniqueServidores.map((name) => (
@@ -767,7 +900,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </div>
 
             {/* Período De / Até */}
-            <div className="md:col-span-2 relative">
+            <div className="lg:col-span-2 relative">
               <label htmlFor="sheet-date-from" className="sr-only">
                 Data inicial
               </label>
@@ -782,11 +915,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
                 title="Data inicial"
-                className="w-full min-h-[38px] pl-8 pr-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-700"
+                className="w-full min-h-[44px] sm:min-h-[38px] pl-8 pr-2 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-mono text-slate-700"
               />
             </div>
 
-            <div className="md:col-span-2 relative">
+            <div className="lg:col-span-2 relative">
               <label htmlFor="sheet-date-to" className="sr-only">
                 Data final
               </label>
@@ -801,18 +934,18 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
                 title="Data final"
-                className="w-full min-h-[38px] pl-8 pr-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-700"
+                className="w-full min-h-[44px] sm:min-h-[38px] pl-8 pr-2 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-mono text-slate-700"
               />
             </div>
           </div>
 
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => setOnlyMine((prev) => !prev)}
                 aria-pressed={onlyMine}
-                className={`inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                   onlyMine
                     ? 'bg-brand-dark text-white border-brand-dark'
                     : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
@@ -826,7 +959,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                 >
                   <X size={13} aria-hidden="true" />
                   <span>Limpar filtros</span>
@@ -851,22 +984,175 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             <Loader2 size={28} className="animate-spin text-brand-dark" aria-hidden="true" />
             <span className="text-sm font-medium">Carregando registros do {config.sigla}...</span>
           </div>
+        ) : loadError ? (
+          <div role="alert" className="py-16 px-6 text-center flex flex-col items-center gap-2.5">
+            <AlertCircle size={32} className="text-rose-600" aria-hidden="true" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Erro ao carregar registros do {config.sigla}
+            </h3>
+            <p className="text-xs text-slate-600 max-w-md">{loadError}</p>
+            <button
+              type="button"
+              onClick={loadActivities}
+              className="mt-2 inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              <span>Tentar novamente</span>
+            </button>
+          </div>
         ) : filteredRecords.length === 0 ? (
           <div className="py-16 px-6 text-center">
-            <ClipboardList size={36} className="mx-auto text-slate-300" aria-hidden="true" />
+            <ClipboardList size={36} className="mx-auto text-slate-400" aria-hidden="true" />
             <h3 className="mt-3 text-sm font-bold text-slate-800">
               {records.length === 0
                 ? 'Nenhuma atividade registrada neste departamento'
                 : 'Nenhum registro corresponde aos filtros aplicados'}
             </h3>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-600">
               {records.length === 0
                 ? 'Clique em "Nova Atividade" para iniciar o controle diário do setor.'
                 : 'Ajuste a busca ou limpe os filtros para visualizar todos os registros.'}
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div>
+            {/* Visualização em Cartões Empilhados para Mobile (< md) */}
+            <ul className="md:hidden divide-y divide-slate-200" aria-label="Lista de atividades">
+              {paginatedRecords.map((row) => {
+                const statusMeta = ACTIVITY_STATUS_META[row.status];
+                const canDelete = canDeleteActivity(user, row);
+
+                return (
+                  <li key={row.id} className="p-4 space-y-3 bg-white">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 leading-snug break-words">
+                          {row.atividade}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5 break-words">{row.funcionarioNome}</p>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md shrink-0 tabular-nums">
+                        {formatDateBr(row.data)}
+                      </span>
+                    </div>
+
+                    {(row.origem || row.numero || row.inscricao) && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {row.origem && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-semibold text-slate-700 break-all">
+                            {row.origem}
+                          </span>
+                        )}
+                        {row.numero && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 font-mono text-slate-800 tabular-nums break-all">
+                            {row.numero}
+                          </span>
+                        )}
+                        {row.inscricao && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 font-mono font-semibold text-brand-dark tabular-nums break-all">
+                            {row.inscricao}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {(row.descricao || row.observacoes) && (
+                      <div className="text-xs space-y-1 break-words">
+                        {row.descricao && <p className="text-slate-700">{row.descricao}</p>}
+                        {row.observacoes && (
+                          <p className="text-[11px] text-slate-600 italic">
+                            Obs.: {row.observacoes}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {config.extraColumns.some((col) => row.customFields?.[col.key]) && (
+                      <dl className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                        {config.extraColumns.map((col) => {
+                          const val = row.customFields?.[col.key];
+                          if (!val) return null;
+                          return (
+                            <div key={col.key} className="min-w-0">
+                              <dt className="text-slate-500 font-semibold truncate">{col.label}</dt>
+                              <dd
+                                className={`text-slate-800 font-medium truncate ${
+                                  col.mono ? 'font-mono tabular-nums' : ''
+                                }`}
+                              >
+                                {val}
+                              </dd>
+                            </div>
+                          );
+                        })}
+                      </dl>
+                    )}
+
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                      <select
+                        aria-label={`Alterar status da atividade ${row.atividade}`}
+                        disabled={Boolean(updatingStatusIds[row.id])}
+                        value={row.status}
+                        onChange={(e) =>
+                          handleInlineStatusChange(row, e.target.value as ActivityStatus)
+                        }
+                        className={`min-h-[40px] px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer disabled:opacity-60 ${statusMeta.bgClass} ${statusMeta.textClass}`}
+                      >
+                        <option value="pendente">Pendente</option>
+                        <option value="em_andamento">Em andamento</option>
+                        <option value="concluida">Concluída</option>
+                        <option value="arquivada">Arquivada</option>
+                      </select>
+
+                      {pendingDeleteId === row.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingId === row.id}
+                            onClick={() => handleConfirmDelete(row.id)}
+                            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                          >
+                            {deletingId === row.id ? 'Removendo...' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingId === row.id}
+                            onClick={() => setPendingDeleteId(null)}
+                            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(row)}
+                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-xs font-semibold text-slate-700 hover:text-brand-dark cursor-pointer"
+                          >
+                            <Pencil size={14} aria-hidden="true" />
+                            <span>Editar</span>
+                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteId(row.id)}
+                              aria-label={`Excluir atividade ${row.atividade}`}
+                              className="min-w-[40px] min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Tabela Densa para Tablet/Desktop (md+) */}
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-brand-dark text-white text-[11px] font-bold uppercase tracking-wider">
@@ -880,22 +1166,35 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                       ['funcionarioNome', 'Funcionário'],
                       ['status', 'Status'],
                     ] as [SortField, string][]
-                  ).map(([field, label]) => (
-                    <th key={field} scope="col" className="px-3.5 py-3 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort(field)}
-                        className="inline-flex items-center gap-1 hover:text-brand-sky transition-colors cursor-pointer"
+                  ).map(([field, label]) => {
+                    const ariaSort: 'ascending' | 'descending' | 'none' =
+                      sortField === field
+                        ? sortDir === 'asc'
+                          ? 'ascending'
+                          : 'descending'
+                        : 'none';
+                    return (
+                      <th
+                        key={field}
+                        scope="col"
+                        aria-sort={ariaSort}
+                        className="px-3.5 py-2 whitespace-nowrap"
                       >
-                        <span>{label}</span>
-                        <ArrowUpDown
-                          size={12}
-                          className={sortField === field ? 'text-brand-sky' : 'opacity-50'}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </th>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => toggleSort(field)}
+                          className="inline-flex items-center gap-1 min-h-[28px] py-1 hover:text-brand-sky transition-colors cursor-pointer"
+                        >
+                          <span>{label}</span>
+                          <ArrowUpDown
+                            size={12}
+                            className={sortField === field ? 'text-brand-sky' : 'opacity-60'}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </th>
+                    );
+                  })}
                   <th scope="col" className="px-3.5 py-3 whitespace-nowrap">
                     Descrição / Obs.
                   </th>
@@ -910,7 +1209,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs">
-                {filteredRecords.map((row, idx) => {
+                {paginatedRecords.map((row, idx) => {
                   const statusMeta = ACTIVITY_STATUS_META[row.status];
                   const canDelete = canDeleteActivity(user, row);
 
@@ -935,16 +1234,16 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                             {row.origem}
                           </span>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <span className="text-slate-500">—</span>
                         )}
                       </td>
 
                       <td className="px-3.5 py-3 font-mono text-slate-800 whitespace-nowrap tabular-nums">
-                        {row.numero || <span className="text-slate-400">—</span>}
+                        {row.numero || <span className="text-slate-500">—</span>}
                       </td>
 
                       <td className="px-3.5 py-3 font-mono text-brand-dark font-semibold whitespace-nowrap tabular-nums">
-                        {row.inscricao || <span className="text-slate-400 font-normal">—</span>}
+                        {row.inscricao || <span className="text-slate-500 font-normal">—</span>}
                       </td>
 
                       <td className="px-3.5 py-3 text-slate-800 font-medium whitespace-nowrap">
@@ -955,11 +1254,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                       <td className="px-3.5 py-3 whitespace-nowrap">
                         <select
                           aria-label={`Alterar status da atividade ${row.atividade}`}
+                          disabled={Boolean(updatingStatusIds[row.id])}
                           value={row.status}
                           onChange={(e) =>
                             handleInlineStatusChange(row, e.target.value as ActivityStatus)
                           }
-                          className={`min-h-[30px] px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer ${statusMeta.bgClass} ${statusMeta.textClass}`}
+                          className={`min-h-[30px] px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer disabled:opacity-60 ${statusMeta.bgClass} ${statusMeta.textClass}`}
                         >
                           <option value="pendente">Pendente</option>
                           <option value="em_andamento">Em andamento</option>
@@ -976,14 +1276,14 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         )}
                         {row.observacoes && (
                           <p
-                            className="text-[11px] text-slate-500 mt-0.5 line-clamp-1 italic"
+                            className="text-[11px] text-slate-600 mt-0.5 line-clamp-1 italic"
                             title={row.observacoes}
                           >
                             Obs.: {row.observacoes}
                           </p>
                         )}
                         {!row.descricao && !row.observacoes && (
-                          <span className="text-slate-400">—</span>
+                          <span className="text-slate-500">—</span>
                         )}
                       </td>
 
@@ -994,7 +1294,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                             col.mono ? 'font-mono tabular-nums' : ''
                           }`}
                         >
-                          {row.customFields?.[col.key] || <span className="text-slate-400">—</span>}
+                          {row.customFields?.[col.key] || <span className="text-slate-500">—</span>}
                         </td>
                       ))}
 
@@ -1003,15 +1303,17 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
+                              disabled={deletingId === row.id}
                               onClick={() => handleConfirmDelete(row.id)}
-                              className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                              className="min-h-[28px] px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
                             >
-                              Confirmar
+                              {deletingId === row.id ? 'Removendo...' : 'Confirmar'}
                             </button>
                             <button
                               type="button"
+                              disabled={deletingId === row.id}
                               onClick={() => setPendingDeleteId(null)}
-                              className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                              className="min-h-[28px] px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-[11px] font-semibold cursor-pointer"
                             >
                               Cancelar
                             </button>
@@ -1022,20 +1324,20 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                               type="button"
                               onClick={() => openEditModal(row)}
                               aria-label={`Editar atividade ${row.atividade}`}
-                              className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
+                              className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
                               title="Editar registro"
                             >
-                              <Pencil size={15} />
+                              <Pencil size={15} aria-hidden="true" />
                             </button>
                             {canDelete && (
                               <button
                                 type="button"
                                 onClick={() => setPendingDeleteId(row.id)}
                                 aria-label={`Excluir atividade ${row.atividade}`}
-                                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                                className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                                 title="Excluir registro"
                               >
-                                <Trash2 size={15} />
+                                <Trash2 size={15} aria-hidden="true" />
                               </button>
                             )}
                           </div>
@@ -1046,234 +1348,358 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 })}
               </tbody>
             </table>
+            </div>
+
+            {/* Barra de Paginação */}
+            <div
+              data-print-hide="true"
+              className="bg-slate-50 border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold text-slate-700"
+            >
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  aria-label="Página anterior"
+                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft size={15} aria-hidden="true" />
+                </button>
+
+                {Array.from({ length: totalPages }, (_, i) => i + 1)
+                  .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 1)
+                  .map((p, i, arr) => (
+                    <React.Fragment key={p}>
+                      {i > 0 && arr[i - 1] !== p - 1 && (
+                        <span className="px-1.5 text-slate-500">...</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage(p)}
+                        aria-label={`Ir para página ${p}`}
+                        aria-current={safePage === p ? 'page' : undefined}
+                        className={`min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 border rounded-md shadow-2xs tabular-nums cursor-pointer ${
+                          safePage === p
+                            ? 'bg-brand-dark text-white border-brand-dark'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    </React.Fragment>
+                  ))}
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  aria-label="Próxima página"
+                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="sheet-page-size" className="text-slate-600">
+                    Exibir
+                  </label>
+                  <select
+                    id="sheet-page-size"
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                    className="min-h-[40px] sm:min-h-[32px] bg-white border border-slate-300 rounded-md px-2 py-1 text-slate-800 cursor-pointer"
+                  >
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                  <span className="text-slate-600">por página</span>
+                </div>
+                <div className="h-4 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
+                <span className="tabular-nums text-slate-600">
+                  Página <strong className="text-slate-900">{safePage}</strong> de{' '}
+                  <strong className="text-slate-900">{totalPages}</strong>
+                </span>
+              </div>
+            </div>
           </div>
         )}
       </section>
 
       {/* Modal de Edição Completa */}
-      {editingRecord && editDraft && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-activity-title"
-          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 id="edit-activity-title" className="text-base font-extrabold text-slate-900">
-                Editar Registro de Atividade ({config.sigla})
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingRecord(null);
-                  setEditDraft(null);
-                }}
-                aria-label="Fechar modal de edição"
-                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+      <Modal
+        open={Boolean(editingRecord && editDraft)}
+        onClose={() => {
+          setEditingRecord(null);
+          setEditDraft(null);
+        }}
+        closeDisabled={saving}
+        closeLabel="Fechar modal de edição"
+        maxWidthClass="max-w-2xl"
+        title={`Editar Registro de Atividade (${config.sigla})`}
+        onSubmit={handleSaveEdit}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setEditingRecord(null);
+                setEditDraft(null);
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+            >
+              {saving ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+              <span>Salvar Alterações</span>
+            </button>
+          </>
+        }
+      >
+        {editDraft && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="ed-data"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
               >
-                <X size={18} />
-              </button>
+                Data *
+              </label>
+              <input
+                id="ed-data"
+                type="date"
+                required
+                value={editDraft.data}
+                onChange={(e) => setEditDraft((p) => (p ? { ...p, data: e.target.value } : p))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+              />
             </div>
 
-            <form onSubmit={handleSaveEdit} className="p-6 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label
-                    htmlFor="ed-data"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Data *
-                  </label>
-                  <input
-                    id="ed-data"
-                    type="date"
-                    required
-                    value={editDraft.data}
-                    onChange={(e) => setEditDraft((p) => (p ? { ...p, data: e.target.value } : p))}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                  />
-                </div>
+            <div>
+              <label
+                htmlFor="ed-status"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Status *
+              </label>
+              <select
+                id="ed-status"
+                value={editDraft.status}
+                onChange={(e) =>
+                  setEditDraft((p) =>
+                    p ? { ...p, status: e.target.value as ActivityStatus } : p
+                  )
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+              >
+                <option value="pendente">Pendente</option>
+                <option value="em_andamento">Em andamento</option>
+                <option value="concluida">Concluída</option>
+                <option value="arquivada">Arquivada</option>
+              </select>
+            </div>
 
-                <div>
-                  <label
-                    htmlFor="ed-status"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Status *
-                  </label>
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="ed-atividade"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Atividade / Demanda *
+              </label>
+              <input
+                id="ed-atividade"
+                type="text"
+                list={activityDatalistId}
+                required
+                value={editDraft.atividade}
+                onChange={(e) =>
+                  setEditDraft((p) => (p ? { ...p, atividade: e.target.value } : p))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="ed-origem"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Origem
+              </label>
+              <input
+                id="ed-origem"
+                type="text"
+                list={origemDatalistId}
+                value={editDraft.origem}
+                onChange={(e) =>
+                  setEditDraft((p) => (p ? { ...p, origem: e.target.value } : p))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="ed-numero"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Número / Protocolo
+              </label>
+              <input
+                id="ed-numero"
+                type="text"
+                value={editDraft.numero}
+                onChange={(e) =>
+                  setEditDraft((p) => (p ? { ...p, numero: e.target.value } : p))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="ed-inscricao"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Inscrição Cadastral
+              </label>
+              <input
+                id="ed-inscricao"
+                type="text"
+                value={editDraft.inscricao}
+                onChange={(e) =>
+                  setEditDraft((p) => (p ? { ...p, inscricao: e.target.value } : p))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="ed-funcionario"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Funcionário / Servidor *
+              </label>
+              <input
+                id="ed-funcionario"
+                type="text"
+                required
+                value={editDraft.funcionarioNome}
+                onChange={(e) =>
+                  setEditDraft((p) => (p ? { ...p, funcionarioNome: e.target.value } : p))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="ed-descricao"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Descrição
+              </label>
+              <textarea
+                id="ed-descricao"
+                rows={3}
+                value={editDraft.descricao}
+                onChange={(e) =>
+                  setEditDraft((p) => (p ? { ...p, descricao: e.target.value } : p))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="ed-obs"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Observações
+              </label>
+              <textarea
+                id="ed-obs"
+                rows={2}
+                value={editDraft.observacoes}
+                onChange={(e) =>
+                  setEditDraft((p) => (p ? { ...p, observacoes: e.target.value } : p))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            {config.extraColumns.map((col) => (
+              <div key={col.key}>
+                <label
+                  htmlFor={`ed-extra-${col.key}`}
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+                >
+                  {col.label}
+                </label>
+                {col.type === 'select' && col.options ? (
                   <select
-                    id="ed-status"
-                    value={editDraft.status}
+                    id={`ed-extra-${col.key}`}
+                    value={editDraft.customFields?.[col.key] || ''}
                     onChange={(e) =>
                       setEditDraft((p) =>
-                        p ? { ...p, status: e.target.value as ActivityStatus } : p
+                        p
+                          ? {
+                              ...p,
+                              customFields: {
+                                ...(p.customFields || {}),
+                                [col.key]: e.target.value,
+                              },
+                            }
+                          : p
                       )
                     }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium"
                   >
-                    <option value="pendente">Pendente</option>
-                    <option value="em_andamento">Em andamento</option>
-                    <option value="concluida">Concluída</option>
-                    <option value="arquivada">Arquivada</option>
+                    <option value="">Selecionar...</option>
+                    {col.options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
                   </select>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="ed-atividade"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Atividade / Demanda *
-                  </label>
+                ) : (
                   <input
-                    id="ed-atividade"
-                    type="text"
-                    list={activityDatalistId}
-                    required
-                    value={editDraft.atividade}
+                    id={`ed-extra-${col.key}`}
+                    type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
+                    placeholder={col.placeholder}
+                    value={editDraft.customFields?.[col.key] || ''}
                     onChange={(e) =>
-                      setEditDraft((p) => (p ? { ...p, atividade: e.target.value } : p))
+                      setEditDraft((p) =>
+                        p
+                          ? {
+                              ...p,
+                              customFields: {
+                                ...(p.customFields || {}),
+                                [col.key]: e.target.value,
+                              },
+                            }
+                          : p
+                      )
                     }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    className={`w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm placeholder:text-slate-500 ${
+                      col.mono ? 'font-mono' : ''
+                    }`}
                   />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="ed-origem"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Origem
-                  </label>
-                  <input
-                    id="ed-origem"
-                    type="text"
-                    list={origemDatalistId}
-                    value={editDraft.origem}
-                    onChange={(e) =>
-                      setEditDraft((p) => (p ? { ...p, origem: e.target.value } : p))
-                    }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="ed-numero"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Número / Protocolo
-                  </label>
-                  <input
-                    id="ed-numero"
-                    type="text"
-                    value={editDraft.numero}
-                    onChange={(e) =>
-                      setEditDraft((p) => (p ? { ...p, numero: e.target.value } : p))
-                    }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="ed-inscricao"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Inscrição Cadastral
-                  </label>
-                  <input
-                    id="ed-inscricao"
-                    type="text"
-                    value={editDraft.inscricao}
-                    onChange={(e) =>
-                      setEditDraft((p) => (p ? { ...p, inscricao: e.target.value } : p))
-                    }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="ed-funcionario"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Funcionário / Servidor *
-                  </label>
-                  <input
-                    id="ed-funcionario"
-                    type="text"
-                    required
-                    value={editDraft.funcionarioNome}
-                    onChange={(e) =>
-                      setEditDraft((p) => (p ? { ...p, funcionarioNome: e.target.value } : p))
-                    }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="ed-descricao"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Descrição
-                  </label>
-                  <textarea
-                    id="ed-descricao"
-                    rows={3}
-                    value={editDraft.descricao}
-                    onChange={(e) =>
-                      setEditDraft((p) => (p ? { ...p, descricao: e.target.value } : p))
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="ed-obs"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Observações
-                  </label>
-                  <textarea
-                    id="ed-obs"
-                    rows={2}
-                    value={editDraft.observacoes}
-                    onChange={(e) =>
-                      setEditDraft((p) => (p ? { ...p, observacoes: e.target.value } : p))
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
+                )}
               </div>
-
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingRecord(null);
-                    setEditDraft(null);
-                  }}
-                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                >
-                  {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                  <span>Salvar Alterações</span>
-                </button>
-              </div>
-            </form>
+            ))}
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
       {/* Modal de Importação de Excel / CSV */}
       {showImportModal && user && (
         <ImportActivitiesModal

@@ -8,8 +8,7 @@ export const degeoModuleConfig: DepartmentModuleConfig = {
   tagline: 'Cartografia Municipal, WebGIS e Inteligência Espacial',
   description:
     'Reúne o registro de demandas cartográficas, análises de zoneamento, atualização de bases vetoriais e o catálogo extensível de ferramentas GIS do município.',
-  coverImage: '/assets/departments/degeo-bg.jpg',
-  accentColor: '#00B5FF',
+  coverImage: '/assets/departments/degeo-bg.webp',
   highlights: [
     'Controle diário de análises espaciais e cartografia',
     'Integração preparada para Geoportal / WebGIS (GeoItaqua)',

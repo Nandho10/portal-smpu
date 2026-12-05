@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useDeferredValue, useState, useRef, useEffect } from 'react';
 import { cimDb as db } from './cimFirebase';
-import { collection, getDocs, deleteDoc, doc, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, doc, writeBatch } from 'firebase/firestore';
+import { sanitizeSpreadsheetCell } from '../../../../shared/utils/exportActivities';
 import {
   UploadCloud,
   CheckCircle,
@@ -21,9 +22,22 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../../core/auth/AuthContext';
+import { ConfirmDialog, Modal } from '../../../../shared/components/Modal';
 import { CIM_BASE_PATH, CimSubNav } from './CimSubNav';
 import { PdfTemplate } from './PdfTemplate';
 import { getCensosCached, setCensosCache } from './censosCache';
+import type { CimRecord } from './types';
+
+const MAX_BAIRROS_CSV_BYTES = 10 * 1024 * 1024; // 10 MB
+
+async function deleteDocRefsInBatches(refs: ReturnType<typeof doc>[]): Promise<void> {
+  const BATCH_SIZE = 450;
+  for (let i = 0; i < refs.length; i += BATCH_SIZE) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + BATCH_SIZE).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+}
 
 const waitForPdfElementReady = async (): Promise<HTMLElement> => {
   await new Promise<void>((resolve) =>
@@ -73,116 +87,126 @@ const Admin = () => {
       return;
     }
 
+    if (file.size > MAX_BAIRROS_CSV_BYTES) {
+      setMessage('O arquivo CSV excede o limite de 10 MB.');
+      setError(true);
+      return;
+    }
+
     setLoading(true);
     setMessage('Processando CSV...');
     setError(false);
 
-    const Papa = (await import('papaparse')).default;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const csvString = e.target?.result as string;
-      Papa.parse(csvString, {
-        header: true,
-        skipEmptyLines: true,
-        complete: async (results) => {
-          const data = results.data as Record<string, string>[];
+    try {
+      const Papa = (await import('papaparse')).default;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const csvString = e.target?.result as string;
+        Papa.parse(csvString, {
+          header: true,
+          skipEmptyLines: true,
+          complete: async (results) => {
+            const data = results.data as Record<string, string>[];
 
-          let codigoKey = '';
-          let bairroKey = '';
+            let codigoKey = '';
+            let bairroKey = '';
 
-          if (data.length > 0) {
-            const keys = Object.keys(data[0]);
-            codigoKey =
-              keys.find(
-                (k) =>
-                  k.toLowerCase() === 'idloteamento' ||
-                  k.toLowerCase().includes('cód') ||
-                  k.toLowerCase().includes('cod')
-              ) || keys[0];
-            bairroKey =
-              keys.find(
-                (k) =>
-                  k.toLowerCase() === 'descrloteamento' ||
-                  k.toLowerCase().includes('bairro') ||
-                  k.toLowerCase().includes('nome')
-              ) || keys[1];
-          }
+            if (data.length > 0) {
+              const keys = Object.keys(data[0]);
+              codigoKey =
+                keys.find(
+                  (k) =>
+                    k.toLowerCase() === 'idloteamento' ||
+                    k.toLowerCase().includes('cód') ||
+                    k.toLowerCase().includes('cod')
+                ) || keys[0];
+              bairroKey =
+                keys.find(
+                  (k) =>
+                    k.toLowerCase() === 'descrloteamento' ||
+                    k.toLowerCase().includes('bairro') ||
+                    k.toLowerCase().includes('nome')
+                ) || keys[1];
+            }
 
-          if (!codigoKey || !bairroKey) {
-            setMessage('O CSV precisa ter pelo menos duas colunas para código e bairro.');
-            setError(true);
-            setLoading(false);
-            return;
-          }
+            if (!codigoKey || !bairroKey) {
+              setMessage('O CSV precisa ter pelo menos duas colunas para código e bairro.');
+              setError(true);
+              setLoading(false);
+              return;
+            }
 
-          try {
-            setMessage('Excluindo registros antigos...');
-            const bairrosRef = collection(db, 'bairros');
-            const snapshot = await getDocs(bairrosRef);
+            // Valida todos os registros antes de tocar na base existente (evita apagar bairros com CSV vazio/inválido)
+            const validBairros = data
+              .map((row) => ({
+                codigo: row[codigoKey]?.toString().trim() || '',
+                nome: row[bairroKey]?.toString().trim() || '',
+              }))
+              .filter((item) => Boolean(item.codigo && item.nome));
 
-            const deletePromises = snapshot.docs.map((document) => deleteDoc(document.ref));
-            await Promise.all(deletePromises);
+            if (validBairros.length === 0) {
+              setMessage(
+                'Nenhum par válido de código e nome de bairro foi encontrado. A base atual foi preservada.'
+              );
+              setError(true);
+              setLoading(false);
+              return;
+            }
 
-            setMessage('Salvando novos registros...');
+            try {
+              setMessage('Excluindo registros antigos...');
+              const bairrosRef = collection(db, 'bairros');
+              const snapshot = await getDocs(bairrosRef);
+              await deleteDocRefsInBatches(snapshot.docs.map((document) => document.ref));
 
-            const batches = [];
-            let currentBatch = writeBatch(db);
-            let operationCount = 0;
+              setMessage('Salvando novos registros...');
 
-            data.forEach((row) => {
-              const codigo = row[codigoKey]?.toString().trim() || '';
-              const nome = row[bairroKey]?.toString().trim() || '';
-
-              if (codigo && nome) {
-                const docRef = doc(collection(db, 'bairros'));
-                currentBatch.set(docRef, { codigo, nome });
-                operationCount++;
-
-                if (operationCount === 450) {
-                  batches.push(currentBatch);
-                  currentBatch = writeBatch(db);
-                  operationCount = 0;
-                }
+              const BATCH_SIZE = 450;
+              for (let i = 0; i < validBairros.length; i += BATCH_SIZE) {
+                const batch = writeBatch(db);
+                validBairros.slice(i, i + BATCH_SIZE).forEach((item) => {
+                  const docRef = doc(collection(db, 'bairros'));
+                  batch.set(docRef, item);
+                });
+                await batch.commit();
               }
-            });
 
-            if (operationCount > 0) {
-              batches.push(currentBatch);
+              setMessage(`Sucesso! ${validBairros.length} bairros foram importados.`);
+              setError(false);
+              setFile(null);
+            } catch (err) {
+              console.error(err);
+              setMessage('Ocorreu um erro ao salvar no banco de dados.');
+              setError(true);
+            } finally {
+              setLoading(false);
             }
-
-            for (const batch of batches) {
-              await batch.commit();
-            }
-
-            setMessage(`Sucesso! ${data.length} bairros foram importados.`);
-            setError(false);
-            setFile(null);
-          } catch (err) {
+          },
+          error: (err: unknown) => {
             console.error(err);
-            setMessage('Ocorreu um erro ao salvar no banco de dados.');
+            setMessage('Erro ao ler o arquivo CSV.');
             setError(true);
-          } finally {
             setLoading(false);
-          }
-        },
-        error: (err: any) => {
-          console.error(err);
-          setMessage('Erro ao ler o arquivo CSV.');
-          setError(true);
-          setLoading(false);
-        },
-      });
-    };
-    reader.onerror = () => {
-      setMessage('Erro ao ler o arquivo.');
+          },
+        });
+      };
+      reader.onerror = () => {
+        setMessage('Erro ao ler o arquivo.');
+        setError(true);
+        setLoading(false);
+      };
+      reader.readAsText(file, 'windows-1252');
+    } catch (err) {
+      console.error(err);
+      setMessage('Não foi possível inicializar o leitor de CSV.');
       setError(true);
       setLoading(false);
-    };
-    reader.readAsText(file, 'windows-1252');
+    }
   };
 
-  const [censos, setCensos] = useState<any[]>([]);
+  const [censos, setCensos] = useState<CimRecord[]>([]);
   const [searchInscricao, setSearchInscricao] = useState('');
+  const deferredSearchInscricao = useDeferredValue(searchInscricao);
   const [searchType, setSearchType] = useState('todos');
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(
     null
@@ -242,23 +266,20 @@ const Admin = () => {
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showUploadModal, setShowUploadModal] = useState(false);
-  const [pdfData, setPdfData] = useState<any>(null);
+  const [pdfData, setPdfData] = useState<CimRecord | null>(null);
   const [isPdfProcessing, setIsPdfProcessing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [pageFeedback, setPageFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'deleteSelected' | 'purgeOld' | null>(null);
 
-  useEffect(() => {
-    if (!showUploadModal) return;
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowUploadModal(false);
-        setFile(null);
-        setMessage('');
-      }
-    };
-    document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
-  }, [showUploadModal]);
+  const showPageFeedback = (type: 'success' | 'error', text: string) => {
+    setPageFeedback({ type, text });
+  };
 
-  const processMultipleDocuments = async (docs: any[], action: 'save' | 'print') => {
+  const processMultipleDocuments = async (docs: CimRecord[], action: 'save' | 'print') => {
     setIsPdfProcessing(true);
     try {
       const [{ default: jsPDF }, { toPng }] = await Promise.all([
@@ -299,7 +320,7 @@ const Admin = () => {
       }
     } catch (err) {
       console.error('Erro ao processar documentos:', err);
-      alert('Houve um erro ao processar os documentos.');
+      showPageFeedback('error', 'Houve um erro ao gerar o PDF dos documentos selecionados.');
     } finally {
       setPdfData(null);
       setIsPdfProcessing(false);
@@ -326,11 +347,17 @@ const Admin = () => {
 
   const fetchCensos = async (forceRefresh = false) => {
     setLoading(true);
+    setLoadError('');
     try {
       const docs = await getCensosCached(forceRefresh);
       setCensos(docs);
     } catch (err) {
       console.error('Erro ao buscar cadastros:', err);
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar os cadastros do CIM.'
+      );
     } finally {
       setLoading(false);
     }
@@ -340,30 +367,30 @@ const Admin = () => {
     fetchCensos(false);
   }, []);
 
-  const handleDeleteSelected = async () => {
+  const executeDeleteSelected = async () => {
     if (selectedIds.length === 0) return;
-    const confirmMsg =
-      selectedIds.length === 1
-        ? 'Tem certeza que deseja excluir permanentemente o cadastro selecionado? Esta ação não poderá ser desfeita.'
-        : `Tem certeza que deseja excluir permanentemente os ${selectedIds.length} cadastros selecionados? Esta ação não poderá ser desfeita.`;
-
-    if (window.confirm(confirmMsg)) {
-      setLoading(true);
-      try {
-        const deletePromises = selectedIds.map((id) => deleteDoc(doc(db, 'censos', id)));
-        await Promise.all(deletePromises);
-        setCensos((prev) => {
-          const next = prev.filter((c) => !selectedIds.includes(c.id));
-          setCensosCache(next);
-          return next;
-        });
-        setSelectedIds([]);
-      } catch (err) {
-        console.error('Erro ao deletar cadastros:', err);
-        alert('Erro ao tentar excluir os cadastros.');
-      } finally {
-        setLoading(false);
-      }
+    setLoading(true);
+    try {
+      const count = selectedIds.length;
+      await deleteDocRefsInBatches(selectedIds.map((id) => doc(db, 'censos', id)));
+      setCensos((prev) => {
+        const next = prev.filter((c) => !selectedIds.includes(c.id));
+        setCensosCache(next);
+        return next;
+      });
+      setSelectedIds([]);
+      setConfirmAction(null);
+      showPageFeedback(
+        'success',
+        count === 1
+          ? 'Cadastro excluído permanentemente.'
+          : `${count} cadastros excluídos permanentemente.`
+      );
+    } catch (err) {
+      console.error('Erro ao deletar cadastros:', err);
+      showPageFeedback('error', 'Erro ao tentar excluir os cadastros selecionados.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -374,16 +401,17 @@ const Admin = () => {
       if (!c.dataLevantamento) return false;
       try {
         let millis: number | null = null;
-        if (typeof c.dataLevantamento?.toMillis === 'function') {
-          millis = c.dataLevantamento.toMillis();
-        } else if (typeof c.dataLevantamento?.toDate === 'function') {
-          millis = c.dataLevantamento.toDate().getTime();
-        } else if (c.dataLevantamento?.seconds) {
-          millis = c.dataLevantamento.seconds * 1000;
-        } else if (typeof c.dataLevantamento === 'number') {
-          millis = c.dataLevantamento;
-        } else {
-          const parsed = new Date(c.dataLevantamento).getTime();
+        const ts = c.dataLevantamento;
+        if (typeof ts === 'object' && ts !== null && typeof ts.toMillis === 'function') {
+          millis = ts.toMillis();
+        } else if (typeof ts === 'object' && ts !== null && typeof ts.toDate === 'function') {
+          millis = ts.toDate().getTime();
+        } else if (typeof ts === 'object' && ts !== null && typeof ts.seconds === 'number') {
+          millis = ts.seconds * 1000;
+        } else if (typeof ts === 'number') {
+          millis = ts;
+        } else if (typeof ts === 'string') {
+          const parsed = new Date(ts).getTime();
           if (!isNaN(parsed)) millis = parsed;
         }
         if (millis === null || isNaN(millis)) return false;
@@ -398,10 +426,12 @@ const Admin = () => {
 
   const downloadBackup = () => {
     try {
-      const dataStr =
-        'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(censos, null, 2));
+      const blob = new Blob([JSON.stringify(censos, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
+      downloadAnchor.setAttribute('href', url);
       downloadAnchor.setAttribute(
         'download',
         `censo_backup_${new Date().toISOString().slice(0, 10)}.json`
@@ -409,40 +439,38 @@ const Admin = () => {
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
+      URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Erro ao baixar backup:', err);
-      alert('Erro ao gerar arquivo de backup.');
+      showPageFeedback('error', 'Erro ao gerar arquivo de backup.');
     }
   };
 
-  const purgeOldRecords = async () => {
+  const executePurgeOldRecords = async () => {
     if (oldRecords.length === 0) return;
-
-    const confirmMessage = `ATENÇÃO ADMINISTRADOR: Você está prestes a excluir definitivamente ${oldRecords.length} cadastros antigos (com mais de 12 meses).\n\nRecomendamos efetuar o download do backup antes!\n\nConfirma a exclusão de todas essas fichas?`;
-    if (window.confirm(confirmMessage)) {
-      setLoading(true);
-      try {
-        const deletePromises = oldRecords.map((r) => deleteDoc(doc(db, 'censos', r.id)));
-        await Promise.all(deletePromises);
-        setCensos((prev) => {
-          const next = prev.filter((c) => !oldRecords.some((or) => or.id === c.id));
-          setCensosCache(next);
-          return next;
-        });
-        alert(`Sucesso! ${oldRecords.length} registros antigos foram excluídos da base.`);
-      } catch (err) {
-        console.error('Erro ao purgar dados antigos:', err);
-        alert('Ocorreu um erro ao tentar excluir os registros antigos.');
-      } finally {
-        setLoading(false);
-      }
+    const count = oldRecords.length;
+    setLoading(true);
+    try {
+      await deleteDocRefsInBatches(oldRecords.map((r) => doc(db, 'censos', r.id)));
+      setCensos((prev) => {
+        const next = prev.filter((c) => !oldRecords.some((or) => or.id === c.id));
+        setCensosCache(next);
+        return next;
+      });
+      setConfirmAction(null);
+      showPageFeedback('success', `${count} registros antigos foram excluídos da base.`);
+    } catch (err) {
+      console.error('Erro ao purgar dados antigos:', err);
+      showPageFeedback('error', 'Ocorreu um erro ao tentar excluir os registros antigos.');
+    } finally {
+      setLoading(false);
     }
   };
 
   const filteredCensos = React.useMemo(() => {
     const result = censos.filter((c) => {
-      if (!searchInscricao) return true;
-      const term = searchInscricao.toLowerCase();
+      if (!deferredSearchInscricao) return true;
+      const term = deferredSearchInscricao.toLowerCase();
 
       const inscricaoFull =
         `${c.icFolha || '00000'}-${c.icParam || '00'}-${c.icQuadra || '00'}-${c.icLoteCTM || '0000'}-${c.icBloco || '00'}-${c.icEconomia || '000'}`.toLowerCase();
@@ -477,8 +505,8 @@ const Admin = () => {
 
     if (sortConfig !== null) {
       result.sort((a, b) => {
-        let aVal = a[sortConfig.key] || '';
-        let bVal = b[sortConfig.key] || '';
+        let aVal = String(a[sortConfig.key] ?? '');
+        let bVal = String(b[sortConfig.key] ?? '');
 
         if (sortConfig.key === 'icFolha') {
           aVal = `${a.icFolha || '00000'}-${a.icParam || '00'}-${a.icQuadra || '00'}-${a.icLoteCTM || '0000'}-${a.icBloco || '00'}-${a.icEconomia || '000'}`;
@@ -501,7 +529,7 @@ const Admin = () => {
     }
 
     return result;
-  }, [censos, searchInscricao, searchType, sortConfig]);
+  }, [censos, deferredSearchInscricao, searchType, sortConfig]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCensos.length / itemsPerPage));
   const paginatedCensos = filteredCensos.slice(
@@ -512,25 +540,36 @@ const Admin = () => {
   const handleDownloadCSV = async () => {
     if (filteredCensos.length === 0) return;
 
-    const Papa = (await import('papaparse')).default;
-    const dataToExport = filteredCensos.map((c) => {
-      const row: any = { ...c };
-      if (row.dataLevantamento && row.dataLevantamento.toDate) {
-        row.dataLevantamento = row.dataLevantamento.toDate().toISOString();
-      }
-      return row;
-    });
+    try {
+      const Papa = (await import('papaparse')).default;
+      const dataToExport = filteredCensos.map((c) => {
+        const row: Record<string, unknown> = {};
+        Object.entries(c).forEach(([key, val]) => {
+          if (key === 'dataLevantamento' && val && typeof (val as { toDate?: () => Date }).toDate === 'function') {
+            row[key] = (val as { toDate: () => Date }).toDate().toISOString();
+          } else if (typeof val === 'string') {
+            row[key] = sanitizeSpreadsheetCell(val);
+          } else {
+            row[key] = val;
+          }
+        });
+        return row;
+      });
 
-    const csvStr = Papa.unparse(dataToExport);
-    const blob = new Blob([csvStr], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `censos_export_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+      const csvStr = Papa.unparse(dataToExport);
+      const blob = new Blob(['\uFEFF' + csvStr], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `censos_export_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Erro ao exportar CSV do CIM:', err);
+      showPageFeedback('error', 'Não foi possível gerar o arquivo CSV. Tente novamente.');
+    }
   };
 
   useEffect(() => {
@@ -547,9 +586,46 @@ const Admin = () => {
     <div className="animate-fade-up">
       <CimSubNav />
 
-      <div>
-        <div className="grid grid-cols-1 gap-6">
-          <div>
+      <div className="space-y-4">
+            {pageFeedback && (
+              <div
+                role={pageFeedback.type === 'error' ? 'alert' : 'status'}
+                aria-live="polite"
+                className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
+                  pageFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <span>{pageFeedback.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setPageFeedback(null)}
+                  aria-label="Fechar aviso"
+                  className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {loadError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3"
+              >
+                <span className="font-semibold">{loadError}</span>
+                <button
+                  type="button"
+                  onClick={() => fetchCensos(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer"
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  <span>Tentar novamente</span>
+                </button>
+              </div>
+            )}
+
             {/* Alerta de Retenção de Dados (12 Meses) - Apenas Admin */}
             {isAdmin && hasOldRecords && (
               <section
@@ -576,9 +652,9 @@ const Admin = () => {
                     Baixar Backup
                   </button>
                   <button
-                    onClick={purgeOldRecords}
+                    onClick={() => setConfirmAction('purgeOld')}
                     type="button"
-                    className="min-h-[36px] bg-red-600 hover:bg-red-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+                    className="min-h-[36px] bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
                   >
                     Excluir Antigos
                   </button>
@@ -586,122 +662,136 @@ const Admin = () => {
               </section>
             )}
 
-            {/* Table Toolbar */}
-            <div className="bg-white border border-slate-200 border-b-0 rounded-t-xl p-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => navigate(`${CIM_BASE_PATH}/form`)}
-                  aria-label="Novo Cadastro"
-                  title="Novo Cadastro"
-                  className="min-h-[36px] min-w-[36px] bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
-                >
-                  <Plus size={16} aria-hidden="true" />
-                  <span className="hidden sm:inline">Novo</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={selectedIds.length === 0}
-                  onClick={() => {
-                    if (selectedIds.length === 1) {
-                      navigate(`${CIM_BASE_PATH}/form?id=${selectedIds[0]}`);
-                    } else if (selectedIds.length > 1) {
-                      navigate(`${CIM_BASE_PATH}/form?ids=${selectedIds.join(',')}`);
-                    }
-                  }}
-                  aria-label="Editar cadastro(s) selecionado(s)"
-                  title="Editar Selecionado(s)"
-                  className={`min-h-[36px] min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
-                    selectedIds.length === 0
-                      ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
-                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
-                  }`}
-                >
-                  <Pencil size={16} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fetchCensos(true)}
-                  aria-label="Atualizar lista de cadastros"
-                  title="Atualizar Lista"
-                  className="min-h-[36px] min-w-[36px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 p-2 rounded-lg shadow-xs transition inline-flex items-center justify-center cursor-pointer"
-                >
-                  <RefreshCw size={16} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
-                </button>
-
-                <button
-                  type="button"
-                  disabled={selectedIds.length === 0 || isPdfProcessing}
-                  onClick={handlePrintSelected}
-                  aria-label="Imprimir FAC selecionada(s) em PDF"
-                  title="Imprimir FAC (PDF)"
-                  className={`min-h-[36px] min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
-                    selectedIds.length === 0 || isPdfProcessing
-                      ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
-                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
-                  }`}
-                >
-                  <Printer size={16} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  disabled={selectedIds.length === 0 || isPdfProcessing}
-                  onClick={handleDownloadSelected}
-                  aria-label="Baixar FAC selecionada(s) em PDF"
-                  title="Baixar FAC (PDF)"
-                  className={`min-h-[36px] min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
-                    selectedIds.length === 0 || isPdfProcessing
-                      ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
-                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
-                  }`}
-                >
-                  <Download size={16} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadCSV}
-                  className="min-h-[36px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
-                  title="Baixar Dados em CSV"
-                >
-                  <Database size={14} aria-hidden="true" />
-                  <span>Exportar CSV</span>
-                </button>
-
-                {isAdmin && (
+            {/* Table Toolbar — ações globais separadas das ações sobre seleção */}
+            <div
+              data-print-hide="true"
+              className="bg-white border border-slate-200 border-b-0 rounded-t-xl p-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Grupo 1: Ações globais da base */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={selectedIds.length === 0 || loading}
-                    onClick={handleDeleteSelected}
-                    aria-label="Excluir cadastro(s) selecionado(s)"
-                    title="Excluir Selecionado(s)"
-                    className={`min-h-[36px] min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
-                      selectedIds.length === 0 || loading
-                        ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
-                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 cursor-pointer'
-                    }`}
+                    onClick={() => navigate(`${CIM_BASE_PATH}/form`)}
+                    aria-label="Novo Cadastro"
+                    title="Novo Cadastro"
+                    className="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
                   >
-                    <Trash2 size={16} aria-hidden="true" />
+                    <Plus size={16} aria-hidden="true" />
+                    <span>Novo</span>
                   </button>
-                )}
 
-                {isAdmin && (
-                  <>
-                    <div className="h-6 w-px bg-slate-200 mx-1 hidden sm:block" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() => fetchCensos(true)}
+                    aria-label="Atualizar lista de cadastros"
+                    title="Atualizar Lista"
+                    className="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 p-2 rounded-lg shadow-xs transition inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <RefreshCw size={16} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadCSV}
+                    className="min-h-[44px] sm:min-h-[36px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                    title="Baixar Dados em CSV"
+                  >
+                    <Database size={14} aria-hidden="true" />
+                    <span>Exportar CSV</span>
+                  </button>
+
+                  {isAdmin && (
                     <button
                       type="button"
                       onClick={() => setShowUploadModal(true)}
-                      className="min-h-[36px] bg-brand-dark hover:bg-brand-darker text-white px-3 py-1.5 rounded-lg text-xs font-semibold shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[44px] sm:min-h-[36px] bg-brand-dark hover:bg-brand-darker text-white px-3 py-1.5 rounded-lg text-xs font-semibold shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
                       title="Importar Bairros (CSV)"
                     >
                       <UploadCloud size={14} aria-hidden="true" />
                       <span>Importar Bairros</span>
                     </button>
-                  </>
-                )}
+                  )}
+                </div>
+
+                <div className="h-6 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
+
+                {/* Grupo 2: Ações sobre itens selecionados */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedIds.length > 0 && (
+                    <span className="px-2 py-1 rounded-md bg-blue-50 border border-blue-200 text-brand-dark text-[11px] font-bold tabular-nums">
+                      {selectedIds.length} {selectedIds.length === 1 ? 'selecionado' : 'selecionados'}
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => {
+                      if (selectedIds.length === 1) {
+                        navigate(`${CIM_BASE_PATH}/form?id=${selectedIds[0]}`);
+                      } else if (selectedIds.length > 1) {
+                        navigate(`${CIM_BASE_PATH}/form?ids=${selectedIds.join(',')}`);
+                      }
+                    }}
+                    aria-label="Editar cadastro(s) selecionado(s)"
+                    title="Editar Selecionado(s)"
+                    className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                      selectedIds.length === 0
+                        ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
+                    }`}
+                  >
+                    <Pencil size={16} aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0 || isPdfProcessing}
+                    onClick={handlePrintSelected}
+                    aria-label="Imprimir FAC selecionada(s) em PDF"
+                    title="Imprimir FAC (PDF)"
+                    className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                      selectedIds.length === 0 || isPdfProcessing
+                        ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
+                    }`}
+                  >
+                    <Printer size={16} aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0 || isPdfProcessing}
+                    onClick={handleDownloadSelected}
+                    aria-label="Baixar FAC selecionada(s) em PDF"
+                    title="Baixar FAC (PDF)"
+                    className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                      selectedIds.length === 0 || isPdfProcessing
+                        ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
+                    }`}
+                  >
+                    <Download size={16} aria-hidden="true" />
+                  </button>
+
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={selectedIds.length === 0 || loading}
+                      onClick={() => setConfirmAction('deleteSelected')}
+                      aria-label="Excluir cadastro(s) selecionado(s)"
+                      title="Excluir Selecionado(s)"
+                      className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                        selectedIds.length === 0 || loading
+                          ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+                          : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 cursor-pointer'
+                      }`}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Search Bar */}
@@ -713,7 +803,7 @@ const Admin = () => {
                   id="admin-search-type"
                   value={searchType}
                   onChange={(e) => setSearchType(e.target.value)}
-                  className="min-h-[36px] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[36px] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-base sm:text-xs font-semibold text-slate-700 cursor-pointer"
                 >
                   <option value="todos">Todos os Campos</option>
                   <option value="cadastral">Inscrição Cadastral</option>
@@ -736,7 +826,7 @@ const Admin = () => {
                     placeholder="Digite uma palavra..."
                     value={searchInscricao}
                     onChange={(e) => setSearchInscricao(e.target.value)}
-                    className="min-h-[36px] bg-white border border-slate-300 rounded-lg pl-3 pr-9 py-1.5 text-xs font-medium text-slate-800 placeholder:text-slate-500 focus:border-brand-primary w-full sm:w-52"
+                    className="min-h-[44px] sm:min-h-[36px] bg-white border border-slate-300 rounded-lg pl-3 pr-10 py-1.5 text-base sm:text-xs font-medium text-slate-800 placeholder:text-slate-500 focus:border-brand-primary w-full sm:w-52"
                   />
                   {searchInscricao ? (
                     <button
@@ -768,14 +858,126 @@ const Admin = () => {
 
             {/* Table Container */}
             <div className="bg-white border border-slate-200 rounded-b-xl overflow-hidden flex flex-col shadow-xs">
-              <div className="p-0 flex-grow overflow-x-auto max-h-[600px]">
-                {filteredCensos.length === 0 ? (
-                  <div className="text-center text-slate-600 py-12 text-sm">
-                    {loading ? 'Carregando cadastros...' : 'Nenhum cadastro encontrado.'}
+              {filteredCensos.length === 0 ? (
+                <div className="text-center text-slate-600 py-12 text-sm">
+                  {loading ? 'Carregando cadastros...' : 'Nenhum cadastro encontrado.'}
+                </div>
+              ) : (
+                <>
+                  {/* Visualização Mobile em Cartões Empilhados (< md) — sem dependência de duplo clique */}
+                  <div className="md:hidden">
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
+                      <label className="inline-flex items-center gap-2 min-h-[36px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={
+                            selectedIds.length === paginatedCensos.length &&
+                            paginatedCensos.length > 0
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIds(paginatedCensos.map((c) => c.id));
+                            } else {
+                              setSelectedIds([]);
+                            }
+                          }}
+                          className="w-4 h-4 rounded accent-brand-primary cursor-pointer"
+                        />
+                        <span>Selecionar página ({paginatedCensos.length})</span>
+                      </label>
+                      {selectedIds.length > 0 && (
+                        <span className="text-brand-dark font-bold tabular-nums">
+                          {selectedIds.length} marcado(s)
+                        </span>
+                      )}
+                    </div>
+
+                    <ul className="divide-y divide-slate-200" aria-label="Lista de cadastros CIM">
+                      {paginatedCensos.map((censo) => {
+                        const isChecked = selectedIds.includes(censo.id);
+                        const inscricaoCadastral = `${censo.icFolha || '00000'}-${censo.icParam || '00'}-${censo.icQuadra || '00'}-${censo.icLoteCTM || '0000'}-${censo.icBloco || '00'}-${censo.icEconomia || '000'}`;
+                        const inscricaoAnterior = `${censo.iaFolha || '00000'}-${censo.iaParam || '00'}-${censo.iaQuadra || '00'}-${censo.iaLoteCTM || '0000'}-${censo.iaBloco || '00'}-${censo.iaEconomia || '000'}`;
+                        const enderecoCompleto =
+                          `${censo.endereco || ''} ${censo.numero || ''}`.trim() || '—';
+                        const dataBr = censo.dataLevantamentoInput
+                          ? String(censo.dataLevantamentoInput).split('-').reverse().join('/')
+                          : '—';
+
+                        return (
+                          <li
+                            key={censo.id}
+                            className={`p-4 space-y-2.5 transition-colors ${
+                              isChecked ? 'bg-blue-50/60' : 'bg-white'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <label className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] -ml-1.5 -mt-1 cursor-pointer shrink-0">
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Selecionar inscrição ${inscricaoCadastral}`}
+                                    checked={isChecked}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setSelectedIds((prev) => [...prev, censo.id]);
+                                      } else {
+                                        setSelectedIds((prev) =>
+                                          prev.filter((id) => id !== censo.id)
+                                        );
+                                      }
+                                    }}
+                                    className="w-4 h-4 accent-brand-primary rounded cursor-pointer"
+                                  />
+                                </label>
+                                <div className="min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate(`${CIM_BASE_PATH}/form?id=${censo.id}`)}
+                                    className="text-left font-mono font-bold text-sm text-brand-dark hover:underline tabular-nums break-all cursor-pointer"
+                                  >
+                                    {inscricaoCadastral}
+                                  </button>
+                                  <p className="font-mono text-[11px] text-slate-500 tabular-nums mt-0.5">
+                                    Ant.: {inscricaoAnterior}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => navigate(`${CIM_BASE_PATH}/form?id=${censo.id}`)}
+                                className="inline-flex items-center gap-1 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-xs font-bold text-brand-dark shrink-0 cursor-pointer"
+                              >
+                                <Pencil size={13} aria-hidden="true" />
+                                <span>Editar</span>
+                              </button>
+                            </div>
+
+                            <div className="text-xs space-y-1 pl-8">
+                              <p className="font-semibold text-slate-800 uppercase">
+                                {enderecoCompleto}
+                              </p>
+                              <p className="font-bold text-brand-dark uppercase text-[11px]">
+                                {censo.bairroLoteamento || '—'}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 pt-0.5">
+                                <span>{censo.responsavel || '—'}</span>
+                                <span className="font-mono tabular-nums">{dataBr}</span>
+                                {censo.processo && (
+                                  <span className="font-mono">Proc.: {censo.processo}</span>
+                                )}
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
-                ) : (
+
+                  {/* Tabela Densa para Tablet/Desktop (md+) */}
+                  <div className="hidden md:block p-0 overflow-x-auto">
                   <table className="w-full text-left text-xs text-slate-700 border-collapse">
-                    <thead className="bg-brand-dark text-white sticky top-0 z-20">
+                    <thead className="bg-brand-dark text-white">
                       <tr className="divide-x divide-white/15">
                         <th scope="col" className="py-2 px-2 text-center w-11">
                           <label className="inline-flex items-center justify-center min-w-[32px] min-h-[32px] cursor-pointer">
@@ -846,7 +1048,7 @@ const Admin = () => {
                               <button
                                 type="button"
                                 onClick={() => navigate(`${CIM_BASE_PATH}/form?id=${censo.id}`)}
-                                className="font-bold text-red-700 hover:underline font-mono tracking-tight text-[11px] tabular-nums cursor-pointer"
+                                className="font-bold text-brand-dark hover:underline font-mono tracking-tight text-[11px] tabular-nums cursor-pointer"
                                 aria-label={`Editar inscrição ${inscricaoCadastral}`}
                               >
                                 {inscricaoCadastral}
@@ -856,19 +1058,19 @@ const Admin = () => {
                               {inscricaoAnterior}
                             </td>
                             <td
-                              className="py-2 px-3 font-medium text-slate-800 uppercase max-w-[200px] truncate"
+                              className="py-2 px-3 font-medium text-slate-800 uppercase max-w-[260px] truncate"
                               title={`${censo.endereco || ''} ${censo.numero || ''}`}
                             >
                               {`${censo.endereco || ''} ${censo.numero || ''}`.trim() || '-'}
                             </td>
                             <td
-                              className="py-2 px-3 font-bold text-red-700 uppercase max-w-[140px] truncate"
+                              className="py-2 px-3 font-bold text-brand-dark uppercase max-w-[180px] truncate"
                               title={censo.bairroLoteamento}
                             >
                               {censo.bairroLoteamento || '-'}
                             </td>
                             <td
-                              className="py-2 px-3 font-medium text-slate-700 max-w-[120px] truncate"
+                              className="py-2 px-3 font-medium text-slate-700 max-w-[160px] truncate"
                               title={censo.responsavel}
                             >
                               {censo.responsavel || '-'}
@@ -886,18 +1088,22 @@ const Admin = () => {
                       })}
                     </tbody>
                   </table>
-                )}
-              </div>
+                  </div>
+                </>
+              )}
 
               {/* Pagination footer bar */}
-              <div className="bg-slate-50 border-t border-slate-200 px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold text-slate-700">
+              <div
+                data-print-hide="true"
+                className="bg-slate-50 border-t border-slate-200 px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold text-slate-700"
+              >
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     disabled={currentPage === 1}
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                     aria-label="Página anterior"
-                    className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ChevronLeft size={15} aria-hidden="true" />
                   </button>
@@ -914,7 +1120,7 @@ const Admin = () => {
                           onClick={() => setCurrentPage(p)}
                           aria-label={`Ir para página ${p}`}
                           aria-current={currentPage === p ? 'page' : undefined}
-                          className={`min-w-[32px] min-h-[32px] px-2 border rounded-md shadow-2xs tabular-nums cursor-pointer ${
+                          className={`min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 border rounded-md shadow-2xs tabular-nums cursor-pointer ${
                             currentPage === p
                               ? 'bg-brand-dark text-white border-brand-dark'
                               : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -930,7 +1136,7 @@ const Admin = () => {
                     disabled={currentPage === totalPages}
                     onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                     aria-label="Próxima página"
-                    className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ChevronRight size={15} aria-hidden="true" />
                   </button>
@@ -945,7 +1151,7 @@ const Admin = () => {
                       id="items-per-page"
                       value={itemsPerPage}
                       onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                      className="min-h-[32px] bg-white border border-slate-300 rounded-md px-2 py-1 text-slate-800 cursor-pointer"
+                      className="min-h-[40px] sm:min-h-[32px] bg-white border border-slate-300 rounded-md px-2 py-1 text-slate-800 cursor-pointer"
                     >
                       <option value={12}>12</option>
                       <option value={24}>24</option>
@@ -961,109 +1167,117 @@ const Admin = () => {
                 </div>
               </div>
             </div>
-          </div>
-        </div>
       </div>
 
       {/* CSV Import Modal (Only for Admins) */}
-      {showUploadModal && isAdmin && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="upload-modal-title"
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeUploadModal();
-          }}
-        >
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
-            <div className="bg-brand-dark p-4 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Database size={18} aria-hidden="true" />
-                <h2 id="upload-modal-title" className="font-bold text-sm">
-                  Importar Base de Bairros
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={closeUploadModal}
-                aria-label="Fechar modal de importação"
-                className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-md text-white hover:bg-white/15 transition cursor-pointer"
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="p-5 text-xs">
-              <p className="text-slate-700 mb-4 font-medium">
-                Selecione um arquivo <strong>CSV</strong> com as colunas{' '}
-                <strong>&ldquo;Código&rdquo;</strong> e <strong>&ldquo;Bairro&rdquo;</strong> para
-                atualizar a base de dados.
-              </p>
+      <Modal
+        open={showUploadModal && isAdmin}
+        onClose={closeUploadModal}
+        closeDisabled={loading}
+        closeLabel="Fechar modal de importação"
+        headerTone="brand"
+        maxWidthClass="max-w-md"
+        title="Importar Base de Bairros"
+        icon={<Database size={18} aria-hidden="true" />}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={closeUploadModal}
+              className="min-h-[38px] px-4 py-2 border border-slate-300 rounded-xl bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={processCSV}
+              disabled={loading || !file}
+              className={`min-h-[38px] py-2 px-4 rounded-xl font-bold text-xs transition-colors inline-flex items-center justify-center gap-2 ${
+                loading || !file
+                  ? 'bg-slate-200 text-slate-600 cursor-not-allowed'
+                  : 'bg-brand-dark text-white hover:bg-brand-darker shadow-xs cursor-pointer'
+              }`}
+            >
+              {loading ? 'Processando...' : 'Confirmar Importação'}
+            </button>
+          </>
+        }
+      >
+        <div className="text-xs">
+          <p className="text-slate-700 mb-4 font-medium">
+            Selecione um arquivo <strong>CSV</strong> com as colunas{' '}
+            <strong>&ldquo;Código&rdquo;</strong> e <strong>&ldquo;Bairro&rdquo;</strong> para
+            atualizar a base de dados.
+          </p>
 
-              <div className="border-2 border-dashed border-slate-300 rounded-lg p-5 flex flex-col items-center justify-center hover:bg-slate-50 transition-colors mb-4">
-                <input
-                  type="file"
-                  accept=".csv"
-                  id="csv-upload-modal"
-                  className="sr-only"
-                  onChange={handleFileChange}
-                />
-                <label
-                  htmlFor="csv-upload-modal"
-                  className="cursor-pointer flex flex-col items-center text-center w-full py-2"
-                >
-                  <UploadCloud size={28} className="text-slate-500 mb-2" aria-hidden="true" />
-                  <span className="font-semibold text-brand-primary break-all max-w-[260px] text-center">
-                    {file ? file.name : 'Selecionar arquivo CSV'}
-                  </span>
-                </label>
-              </div>
-
-              {message && (
-                <div
-                  role={error ? 'alert' : 'status'}
-                  className={`p-3 rounded-lg mb-4 flex items-start gap-2 ${
-                    error ? 'bg-red-50 text-red-800 border border-red-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  }`}
-                >
-                  {error ? (
-                    <AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden="true" />
-                  ) : (
-                    <CheckCircle size={16} className="shrink-0 mt-0.5" aria-hidden="true" />
-                  )}
-                  <p className="font-semibold">{message}</p>
-                </div>
-              )}
-
-              <div className="flex gap-3 justify-end mt-4">
-                <button
-                  type="button"
-                  onClick={closeUploadModal}
-                  className="min-h-[36px] px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={processCSV}
-                  disabled={loading || !file}
-                  className={`min-h-[36px] py-2 px-4 rounded-lg font-bold text-xs transition-colors inline-flex items-center justify-center gap-2 ${
-                    loading || !file
-                      ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                      : 'bg-brand-dark text-white hover:bg-brand-darker shadow-xs cursor-pointer'
-                  }`}
-                >
-                  {loading ? 'Processando...' : 'Confirmar Importação'}
-                </button>
-              </div>
-            </div>
+          <div className="border-2 border-dashed border-slate-300 focus-within:border-brand-primary focus-within:ring-2 focus-within:ring-brand-primary/25 rounded-xl p-5 flex flex-col items-center justify-center hover:bg-slate-50 transition-colors mb-4">
+            <input
+              type="file"
+              accept=".csv"
+              id="csv-upload-modal"
+              className="sr-only"
+              onChange={handleFileChange}
+            />
+            <label
+              htmlFor="csv-upload-modal"
+              className="cursor-pointer flex flex-col items-center text-center w-full py-2"
+            >
+              <UploadCloud size={28} className="text-slate-500 mb-2" aria-hidden="true" />
+              <span className="font-semibold text-brand-primary break-all max-w-[260px] text-center">
+                {file ? file.name : 'Selecionar arquivo CSV'}
+              </span>
+            </label>
           </div>
+
+          {message && (
+            <div
+              role={error ? 'alert' : 'status'}
+              className={`p-3 rounded-xl flex items-start gap-2 ${
+                error
+                  ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+              }`}
+            >
+              {error ? (
+                <AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden="true" />
+              ) : (
+                <CheckCircle size={16} className="shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <p className="font-semibold">{message}</p>
+            </div>
+          )}
         </div>
-      )}
+      </Modal>
+
+      {/* Diálogo acessível de confirmação (exclusão / purga) */}
+      <ConfirmDialog
+        open={confirmAction === 'deleteSelected'}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={executeDeleteSelected}
+        busy={loading}
+        title="Excluir cadastros selecionados"
+        confirmLabel="Excluir permanentemente"
+        description={
+          selectedIds.length === 1
+            ? 'Tem certeza que deseja excluir permanentemente o cadastro selecionado? Esta ação não poderá ser desfeita.'
+            : `Tem certeza que deseja excluir permanentemente os ${selectedIds.length} cadastros selecionados? Esta ação não poderá ser desfeita.`
+        }
+      />
+
+      <ConfirmDialog
+        open={confirmAction === 'purgeOld'}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={executePurgeOldRecords}
+        busy={loading}
+        title="Excluir registros com mais de 12 meses"
+        confirmLabel={`Excluir ${oldRecords.length} registros antigos`}
+        description={`Você está prestes a excluir definitivamente ${oldRecords.length} cadastros antigos (com mais de 12 meses).\n\nRecomendamos efetuar o download do backup antes de confirmar esta operação.`}
+      />
 
       {/* Hidden PdfTemplate wrapper for generating PDFs */}
       {pdfData && (
-        <div className="absolute left-[-9999px] top-[-9999px] pointer-events-none opacity-0">
+        <div className="fixed left-[-9999px] top-0 pointer-events-none opacity-0 overflow-hidden">
           <PdfTemplate data={pdfData} />
         </div>
       )}

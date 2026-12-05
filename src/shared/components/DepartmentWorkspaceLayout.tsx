@@ -27,61 +27,86 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
 
   return (
     <PortalShell>
-      {/* Faixa Banner do Departamento */}
-      <div className="relative overflow-hidden bg-brand-darker text-white border-b border-white/15">
-        <img
-          src={config.coverImage}
-          alt=""
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover object-center opacity-30"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#042566]/95 via-[#063798]/88 to-[#042566]/80"
-        />
-
-        <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-6 pt-5 pb-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/14 border border-white/20 text-[11px] font-extrabold uppercase tracking-[0.14em] text-brand-sky">
-                  <DeptIcon size={13} aria-hidden="true" />
-                  <span>{config.sigla}</span>
-                </span>
-                <span className="text-xs text-white/75 hidden sm:inline">
-                  Secretaria de Planejamento Urbano
-                </span>
-              </div>
-              <h1 className="mt-2 text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-                {config.name}
+      {/* Faixa Contextual do Departamento (compacta dentro de ferramentas para priorizar área útil) */}
+      {isInsideTool ? (
+        <div className="bg-brand-darker text-white border-b border-white/15">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-white/14 border border-white/20 text-[11px] font-extrabold uppercase tracking-[0.12em] text-brand-sky shrink-0">
+                <DeptIcon size={12} aria-hidden="true" />
+                <span>{config.sigla}</span>
+              </span>
+              <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-white truncate">
+                {activeTool?.name || config.name}
               </h1>
-              <p className="text-xs sm:text-sm text-white/80 mt-0.5">{config.tagline}</p>
             </div>
 
             <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 self-start sm:self-center min-h-[38px] px-3.5 py-2 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors"
+              to={`${basePath}/ferramentas`}
+              className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors shrink-0"
             >
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span>Hub Departamental</span>
+              <ArrowLeft size={13} aria-hidden="true" />
+              <span className="hidden sm:inline">Ferramentas</span>
+              <span className="sm:hidden">Voltar</span>
             </Link>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="relative overflow-hidden bg-brand-darker text-white border-b border-white/15">
+          <img
+            src={config.coverImage}
+            alt=""
+            width={896}
+            height={1200}
+            decoding="async"
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-30"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-r from-brand-darker/95 via-brand-dark/88 to-brand-darker/80"
+          />
+
+          <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-6 py-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-white/14 border border-white/20 text-[11px] font-extrabold uppercase tracking-[0.14em] text-brand-sky">
+                    <DeptIcon size={13} aria-hidden="true" />
+                    <span>{config.sigla}</span>
+                  </span>
+                  <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-white">
+                    {config.name}
+                  </h1>
+                </div>
+                <p className="text-xs sm:text-sm text-white/80 mt-1">{config.tagline}</p>
+              </div>
+
+              <Link
+                to="/"
+                className="inline-flex items-center gap-1.5 self-start sm:self-center min-h-[38px] px-3.5 py-2 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors shrink-0"
+              >
+                <ArrowLeft size={14} aria-hidden="true" />
+                <span>Hub Departamental</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Sub-navegação Modular em Abas */}
       <nav
         aria-label={`Navegação do módulo ${config.sigla}`}
-        className="bg-white border-b border-slate-200 sticky top-[74px] z-30"
+        className="bg-white border-b border-slate-200 sticky top-[var(--portal-header-h)] z-30"
       >
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6">
-          <div className="flex items-center gap-1 overflow-x-auto -mb-px pt-2">
+        <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6">
+          <div className="flex items-center gap-1 overflow-x-auto scroll-px-4 -mb-px pt-1.5 pr-6 sm:pr-0">
             <Link
               to={`${basePath}/atividades`}
               aria-current={isActivitiesTab ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
                 isActivitiesTab
-                  ? 'border-brand-primary text-brand-dark bg-blue-50/40 rounded-t-lg'
+                  ? 'border-brand-primary text-brand-dark bg-blue-50/40'
                   : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
               }`}
             >
@@ -92,9 +117,9 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
             <Link
               to={`${basePath}/indicadores`}
               aria-current={isIndicatorsTab ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
                 isIndicatorsTab
-                  ? 'border-brand-primary text-brand-dark bg-blue-50/40 rounded-t-lg'
+                  ? 'border-brand-primary text-brand-dark bg-blue-50/40'
                   : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
               }`}
             >
@@ -104,10 +129,10 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
 
             <Link
               to={`${basePath}/ferramentas`}
-              aria-current={isToolsListTab ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
-                isToolsListTab
-                  ? 'border-brand-primary text-brand-dark bg-blue-50/40 rounded-t-lg'
+              aria-current={isToolsListTab || isInsideTool ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                isToolsListTab || isInsideTool
+                  ? 'border-brand-primary text-brand-dark bg-blue-50/40'
                   : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
               }`}
             >
@@ -117,21 +142,16 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
                 {activeTools.length}
               </span>
             </Link>
-
-            {isInsideTool && activeTool && (
-              <span
-                aria-current="page"
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 border-brand-primary text-brand-dark bg-blue-50/50 rounded-t-lg whitespace-nowrap"
-              >
-                <span>{activeTool.shortName || activeTool.name}</span>
-              </span>
-            )}
           </div>
+          <div
+            aria-hidden="true"
+            className="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white to-transparent"
+          />
         </div>
       </nav>
 
       {/* Conteúdo da Rota Filha */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
+      <main id="main-content" tabIndex={-1} className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 outline-none">
         <Outlet />
       </main>
     </PortalShell>

@@ -28,7 +28,9 @@ export interface UserRepository {
 
 export interface ActivityRepository {
   listByDepartment(departmentId: DepartmentId): Promise<ActivityRecord[]>;
+  countByDepartment(departmentId: DepartmentId): Promise<number>;
   create(input: ActivityInput, actorUid: string): Promise<ActivityRecord>;
+  createBatch(inputs: ActivityInput[], actorUid: string): Promise<ActivityRecord[]>;
   update(id: string, patch: Partial<ActivityInput>): Promise<ActivityRecord>;
   remove(id: string): Promise<void>;
 }

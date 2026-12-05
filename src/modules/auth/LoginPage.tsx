@@ -14,7 +14,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../../core/auth/AuthContext';
-import { DEMO_USERS_SEED } from '../../core/repositories/local/seedData';
+import type { LocalUserRecord } from '../../core/repositories/local/seedData';
 
 export const LoginPage: React.FC = () => {
   const { user, signIn, sendPasswordReset, provider } = useAuth();
@@ -29,6 +29,22 @@ export const LoginPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [demoUsers, setDemoUsers] = useState<LocalUserRecord[]>([]);
+
+  useEffect(() => {
+    if (provider !== 'local') return;
+    let active = true;
+    import('../../core/repositories/local/seedData')
+      .then((mod) => {
+        if (active) setDemoUsers(mod.DEMO_USERS_SEED);
+      })
+      .catch(() => {
+        if (active) setDemoUsers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [provider]);
 
   useEffect(() => {
     if (user) {
@@ -84,21 +100,29 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <main className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-surface-page">
+    <main id="main-content" tabIndex={-1} className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-surface-page outline-none">
       {/* Painel Institucional Esquerdo — Identidade Visual PMI / Engrenagem Digital */}
-      <section className="relative hidden lg:flex lg:col-span-7 flex-col justify-between overflow-hidden bg-gradient-to-br from-brand-darker via-brand-dark to-[#0a2f7d] text-white p-12 xl:p-16">
+      <section className="relative hidden lg:flex lg:col-span-7 flex-col justify-between overflow-hidden bg-gradient-to-br from-brand-darker via-brand-dark to-brand-navy text-white p-12 xl:p-16">
         {/* Grafismos Oficiais da Engrenagem Digital (Manual de Identidade Visual pág. 8 e 14) */}
         <img
-          src="/assets/branding/engrenagem-digital-outline.png"
+          src="/assets/branding/engrenagem-digital-outline.webp"
           alt=""
+          width={880}
+          height={880}
+          loading="lazy"
+          decoding="async"
           aria-hidden="true"
-          className="pointer-events-none select-none absolute -top-28 -right-24 w-[440px] opacity-15 brightness-200"
+          className="pointer-events-none select-none absolute -top-28 -right-24 w-[440px] h-[440px] opacity-15 brightness-200"
         />
         <img
-          src="/assets/branding/engrenagem-digital-fill.png"
+          src="/assets/branding/engrenagem-digital-fill.webp"
           alt=""
+          width={880}
+          height={880}
+          loading="lazy"
+          decoding="async"
           aria-hidden="true"
-          className="pointer-events-none select-none absolute -bottom-36 -left-24 w-[420px] opacity-20"
+          className="pointer-events-none select-none absolute -bottom-36 -left-24 w-[420px] h-[420px] opacity-20"
         />
 
         {/* Assinatura Conjunta Negativa no topo com margem de segurança */}
@@ -106,6 +130,10 @@ export const LoginPage: React.FC = () => {
           <img
             src="/assets/branding/logo-planejamento-dark.png"
             alt="Secretaria de Planejamento Urbano — Prefeitura Municipal de Itaquaquecetuba"
+            width={900}
+            height={193}
+            decoding="async"
+            fetchPriority="high"
             className="h-14 xl:h-16 w-auto object-contain"
           />
         </div>
@@ -117,9 +145,9 @@ export const LoginPage: React.FC = () => {
             <span>Acesso Restrito a Servidores</span>
           </span>
 
-          <h1 className="mt-5 text-3xl xl:text-4xl font-extrabold tracking-tight leading-tight text-white">
+          <h2 className="mt-5 text-3xl xl:text-4xl font-extrabold tracking-tight leading-tight text-white">
             Portal Unificado de Atividades e Ferramentas
-          </h1>
+          </h2>
 
           <p className="mt-4 text-base text-white/80 leading-relaxed">
             Ambiente integrado da Secretaria de Planejamento Urbano para controle de produtividade
@@ -148,14 +176,16 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
 
-        <footer className="relative z-10 flex items-center justify-between text-xs text-white/70 border-t border-white/15 pt-5">
+        <footer className="relative z-10 flex items-center justify-between text-xs text-white/75 border-t border-white/15 pt-5">
           <span>Prefeitura Municipal de Itaquaquecetuba</span>
-          <span className="font-mono text-[11px] text-white/60">SMPU · v0.1 MVP</span>
+          <span className="font-semibold text-[11px] tracking-wider uppercase text-white/75">
+            SMPU · DECATER &amp; DEGEO
+          </span>
         </footer>
       </section>
 
       {/* Painel de Autenticação Direito */}
-      <section className="lg:col-span-5 flex flex-col justify-center items-center px-5 py-10 sm:px-10 bg-white">
+      <section className="lg:col-span-5 flex flex-col justify-center items-center px-5 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-10 bg-white">
         <div className="w-full max-w-md">
           {/* Assinatura Conjunta Positiva (Fundo Claro — respeitando MIV_PMI.pdf) */}
           <div className="mb-8 flex flex-col items-center text-center">
@@ -163,13 +193,17 @@ export const LoginPage: React.FC = () => {
               <img
                 src="/assets/branding/logo-planejamento-light.png"
                 alt="Secretaria de Planejamento Urbano — Prefeitura Municipal de Itaquaquecetuba"
+                width={900}
+                height={193}
+                decoding="async"
+                fetchPriority="high"
                 className="h-12 sm:h-14 w-auto object-contain"
               />
             </div>
             <div className="h-px w-24 bg-slate-200 my-4" aria-hidden="true" />
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
               Entrar no Portal SMPU
-            </h2>
+            </h1>
             <p className="text-sm text-slate-600 mt-1">
               Informe suas credenciais institucionais para acessar seus departamentos.
             </p>
@@ -220,7 +254,7 @@ export const LoginPage: React.FC = () => {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="servidor@itaquaquecetuba.sp.gov.br"
-                  className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-sm font-medium text-slate-900 placeholder:text-slate-400 transition-colors"
+                  className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
                 />
               </div>
             </div>
@@ -241,13 +275,13 @@ export const LoginPage: React.FC = () => {
                       setErrorMessage('');
                       setSuccessMessage('');
                     }}
-                    className="text-xs font-semibold text-brand-primary hover:text-brand-dark transition-colors cursor-pointer"
+                    className="inline-flex items-center min-h-[28px] px-1 rounded text-xs font-semibold text-brand-primary hover:text-brand-dark transition-colors cursor-pointer"
                   >
                     Esqueci minha senha
                   </button>
                 </div>
                 <div className="relative">
-                  <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
+                  <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500 pointer-events-none">
                     <Lock size={17} aria-hidden="true" />
                   </span>
                   <input
@@ -258,13 +292,13 @@ export const LoginPage: React.FC = () => {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Digite sua senha"
-                    className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-sm font-medium text-slate-900 placeholder:text-slate-400 transition-colors"
+                    className="w-full min-h-[44px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                    className="absolute inset-y-0 right-0 min-w-[44px] px-3 flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
@@ -306,8 +340,8 @@ export const LoginPage: React.FC = () => {
             )}
           </form>
 
-          {/* Painel de Perfis de Teste — exibido APENAS quando em modo local sem Firebase configurado */}
-          {provider === 'local' && (
+          {/* Painel de Perfis de Teste — carregado dinamicamente APENAS em modo local */}
+          {provider === 'local' && demoUsers.length > 0 && (
             <div className="mt-7 pt-6 border-t border-slate-200">
               <div className="flex items-center justify-between mb-2.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
@@ -316,7 +350,7 @@ export const LoginPage: React.FC = () => {
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {DEMO_USERS_SEED.map((demo) => {
+                {demoUsers.map((demo) => {
                   const scopeLabel =
                     demo.role === 'admin'
                       ? 'Admin · DECATER + DEGEO'

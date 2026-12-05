@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './core/auth/AuthContext';
 import { ProtectedRoute } from './core/auth/ProtectedRoute';
+import { ErrorBoundary } from './core/layout/ErrorBoundary';
 import { ToolsProvider } from './core/registry/ToolsContext';
 import { LoginPage } from './modules/auth/LoginPage';
 
@@ -79,11 +80,12 @@ const RouteLoader: React.FC = () => (
 
 export function App() {
   return (
-    <AuthProvider>
-      <ToolsProvider>
-        <BrowserRouter>
-          <Suspense fallback={<RouteLoader />}>
-            <Routes>
+    <ErrorBoundary>
+      <AuthProvider>
+        <ToolsProvider>
+          <BrowserRouter>
+            <Suspense fallback={<RouteLoader />}>
+              <Routes>
               {/* Autenticação */}
               <Route path="/login" element={<LoginPage />} />
 
@@ -142,11 +144,12 @@ export function App() {
 
               {/* Fallback */}
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
-        </BrowserRouter>
-      </ToolsProvider>
-    </AuthProvider>
+              </Routes>
+            </Suspense>
+          </BrowserRouter>
+        </ToolsProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
 

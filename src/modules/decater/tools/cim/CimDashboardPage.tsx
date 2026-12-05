@@ -1,31 +1,35 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, Database, MapPin, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, AlertCircle, BarChart3, Database, MapPin, RefreshCw, Users } from 'lucide-react';
 import { CimSubNav } from './CimSubNav';
 import { getCensosCached } from './censosCache';
+import type { CimRecord } from './types';
 
 export const CimDashboardPage: React.FC = () => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [censos, setCensos] = useState<any[]>([]);
+  const [censos, setCensos] = useState<CimRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const loadCensos = useCallback(async (force = false) => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const docs = await getCensosCached(force);
+      setCensos(docs);
+    } catch (err) {
+      console.error('Erro ao buscar cadastros do CIM:', err);
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar os dados do Censo Imobiliário.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const docs = await getCensosCached();
-        if (!cancelled) setCensos(docs);
-      } catch (err) {
-        console.error('Erro ao buscar cadastros do CIM:', err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    loadCensos(false);
+  }, [loadCensos]);
 
   const metrics = useMemo(() => {
     const total = censos.length;
@@ -40,9 +44,14 @@ export const CimDashboardPage: React.FC = () => {
     censos.forEach((c) => {
       if (c.dataLevantamento) {
         try {
-          const docDate = new Date(
-            c.dataLevantamento.toMillis ? c.dataLevantamento.toMillis() : c.dataLevantamento
-          );
+          const ts = c.dataLevantamento;
+          const rawDate =
+            typeof ts === 'object' && ts !== null && typeof ts.toMillis === 'function'
+              ? ts.toMillis()
+              : typeof ts === 'object' && ts !== null && typeof ts.seconds === 'number'
+                ? ts.seconds * 1000
+                : (ts as string | number);
+          const docDate = new Date(rawDate);
           if (docDate >= sevenDaysAgo) {
             last7Days++;
           }
@@ -102,6 +111,23 @@ export const CimDashboardPage: React.FC = () => {
             className="animate-spin rounded-full h-9 w-9 border-2 border-slate-200 border-t-brand-dark"
           />
           <span className="text-sm font-medium">Carregando indicadores do CIM...</span>
+        </div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="py-16 px-6 flex flex-col items-center justify-center gap-3 text-center bg-white rounded-2xl border border-rose-200"
+        >
+          <AlertCircle size={28} className="text-rose-600" aria-hidden="true" />
+          <p className="text-sm font-bold text-slate-900">Erro ao carregar indicadores do CIM</p>
+          <p className="text-xs text-slate-600 max-w-md">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => loadCensos(true)}
+            className="mt-1 inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>Tentar novamente</span>
+          </button>
         </div>
       ) : (
         <div className="space-y-6">

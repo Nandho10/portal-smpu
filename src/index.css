@@ -1,55 +1,99 @@
 @import "tailwindcss";
 
-/* Tipografia Institucional Oficial — Sora (Manual de Identidade Visual PMI) */
+/* Tipografia Institucional Oficial — Sora Variable WOFF2 (Manual de Identidade Visual PMI) */
 @font-face {
   font-family: "Sora";
-  src: url("/fonts/Sora-Regular.ttf") format("truetype");
-  font-weight: 400;
   font-style: normal;
+  font-weight: 400 800;
   font-display: swap;
+  src: url("/fonts/sora-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
   font-family: "Sora";
-  src: url("/fonts/Sora-Medium.ttf") format("truetype");
-  font-weight: 500;
   font-style: normal;
+  font-weight: 400 800;
   font-display: swap;
+  src: url("/fonts/sora-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Tipografia de Corpo e Dados — Public Sans & JetBrains Mono Variable WOFF2 (self-hosted) */
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/public-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: "Sora";
-  src: url("/fonts/Sora-SemiBold.ttf") format("truetype");
-  font-weight: 600;
+  font-family: "Public Sans";
   font-style: normal;
+  font-weight: 400 800;
   font-display: swap;
+  src: url("/fonts/public-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Sora";
-  src: url("/fonts/Sora-Bold.ttf") format("truetype");
-  font-weight: 700;
+  font-family: "JetBrains Mono";
   font-style: normal;
+  font-weight: 500 700;
   font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: "Sora";
-  src: url("/fonts/Sora-ExtraBold.ttf") format("truetype");
-  font-weight: 800;
+  font-family: "JetBrains Mono";
   font-style: normal;
+  font-weight: 500 700;
   font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @theme {
   /* Paleta Oficial Engrenagem Digital — Prefeitura de Itaquaquecetuba */
+  --color-brand-deepest: #031740;
   --color-brand-darker: #042566;
+  --color-brand-overlay: #062a73;
+  --color-brand-navy: #0a2f7d;
   --color-brand-dark: #063798;
   --color-brand-mid: #0b46c5;
   --color-brand-primary: #075aff;
   --color-brand-cyan: #00b5ff;
   --color-brand-sky: #27ccff;
 
-  /* Superfícies Neutras */
+  /* Superfícies e Texto Neutros */
   --color-surface-page: #f8fafc;
   --color-surface-card: #ffffff;
   --color-surface-subtle: #f1f5f9;
+  --color-ink-primary: #0f172a;
+
+  /* Tokens Semânticos de Status (prontos para alto contraste eMAG e futuros temas) */
+  --color-status-success: #065f46;
+  --color-status-success-bg: #ecfdf5;
+  --color-status-success-border: #a7f3d0;
+  --color-status-success-dot: #10b981;
+
+  --color-status-warning: #92400e;
+  --color-status-warning-bg: #fffbeb;
+  --color-status-warning-border: #fde68a;
+  --color-status-warning-dot: #f59e0b;
+
+  --color-status-info: #063798;
+  --color-status-info-bg: #eff6ff;
+  --color-status-info-border: #bfdbfe;
+  --color-status-info-dot: #075aff;
+
+  --color-status-danger: #9f1239;
+  --color-status-danger-bg: #fff1f2;
+  --color-status-danger-border: #fecdd3;
+
+  --color-status-neutral: #334155;
+  --color-status-neutral-bg: #f1f5f9;
+  --color-status-neutral-border: #e2e8f0;
+  --color-status-neutral-dot: #94a3b8;
 
   /* Tipografia */
   --font-display: "Sora", "Public Sans", system-ui, -apple-system, sans-serif;
@@ -59,24 +103,23 @@
 
 @layer base {
   :root {
-    --primary-color: #075aff;
-    --primary-rgb: 7, 90, 255;
-    --primary-dark: #063798;
-    --primary-darker: #042566;
-    --cyan-accent: #00b5ff;
-    --navbar-bg: rgba(6, 55, 152, 0.96);
-    --bg-color: #f8fafc;
+    --navbar-bg: color-mix(in srgb, var(--color-brand-dark) 96%, transparent);
+    --portal-header-h: 76px;
+    --portal-subnav-h: 49px;
   }
 
   html {
     scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--portal-header-h) + var(--portal-subnav-h) + 16px);
+    scrollbar-color: rgba(6, 55, 152, 0.28) var(--color-surface-subtle);
+    scrollbar-width: thin;
   }
 
   body {
-    background-color: var(--bg-color);
+    background-color: var(--color-surface-page);
     font-family: var(--font-sans);
-    color: #0f172a;
-    caret-color: var(--primary-color);
+    color: var(--color-ink-primary);
+    caret-color: var(--color-brand-primary);
     -webkit-font-smoothing: antialiased;
     margin: 0;
   }
@@ -87,13 +130,17 @@
     font-family: var(--font-display);
   }
 
+  a {
+    text-underline-offset: 3px;
+  }
+
   ::selection {
-    background-color: rgba(7, 90, 255, 0.18);
-    color: #042566;
+    background-color: color-mix(in srgb, var(--color-brand-primary) 18%, transparent);
+    color: var(--color-brand-darker);
   }
 
   :focus-visible {
-    outline: 2px solid var(--primary-color);
+    outline: 2px solid var(--color-brand-primary);
     outline-offset: 2px;
   }
 }
@@ -106,7 +153,7 @@
   }
 
   .animate-fade-up {
-    animation: fadeUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: fadeUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
 
   @keyframes fadeUp {
@@ -122,14 +169,99 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-fade-up {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-fade-up,
+  .animate-pulse {
     animation: none;
   }
 
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 0.05s !important;
+  .animate-spin {
+    animation-duration: 2.4s;
+  }
+}
+
+/* Adaptação tátil (pointer: coarse) — garante alvos de toque confortáveis sem inflar o desktop */
+@media (pointer: coarse) {
+  button:not([data-compact-target]),
+  [role="button"]:not([data-compact-target]),
+  [role="tab"],
+  select {
+    min-height: 44px;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
+
+/* Alto contraste (eMAG / WCAG AAA / Windows High Contrast) */
+@media (prefers-contrast: more) {
+  :root {
+    --color-status-success-border: #065f46;
+    --color-status-warning-border: #92400e;
+    --color-status-info-border: #063798;
+    --color-status-danger-border: #9f1239;
+    --color-status-neutral-border: #334155;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-brand-darker);
+    outline-offset: 2px;
+  }
+}
+
+@media (forced-colors: active) {
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    forced-color-adjust: auto;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* Impressão limpa de planilhas, relatórios e fichas operacionais */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .institutional-header,
+  footer,
+  nav[aria-label],
+  [data-print-hide="true"] {
+    display: none !important;
+  }
+
+  .sticky {
+    position: static !important;
+  }
+
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  table {
+    page-break-inside: auto;
+  }
+
+  tr {
+    page-break-inside: avoid;
   }
 }

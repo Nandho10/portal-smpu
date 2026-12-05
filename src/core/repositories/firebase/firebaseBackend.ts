@@ -13,12 +13,14 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
   query,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { getFirebaseServices, withSecondaryAuth } from '../../config/firebase';
 import type {
@@ -226,6 +228,16 @@ export const firebaseBackend: PortalBackend = {
         });
     },
 
+    async countByDepartment(departmentId: DepartmentId) {
+      const { db } = getFirebaseServices();
+      const q = query(
+        collection(db, COLLECTIONS.activities),
+        where('departmentId', '==', departmentId)
+      );
+      const snapshot = await getCountFromServer(q);
+      return snapshot.data().count;
+    },
+
     async create(input: ActivityInput, actorUid: string) {
       const { db } = getFirebaseServices();
       const now = new Date().toISOString();
@@ -237,6 +249,34 @@ export const firebaseBackend: PortalBackend = {
       };
       const ref = await addDoc(collection(db, COLLECTIONS.activities), payload);
       return { ...payload, id: ref.id };
+    },
+
+    async createBatch(inputs: ActivityInput[], actorUid: string) {
+      if (inputs.length === 0) return [];
+      const { db } = getFirebaseServices();
+      const colRef = collection(db, COLLECTIONS.activities);
+      const now = new Date().toISOString();
+      const created: ActivityRecord[] = [];
+      const CHUNK_SIZE = 450;
+
+      for (let offset = 0; offset < inputs.length; offset += CHUNK_SIZE) {
+        const chunk = inputs.slice(offset, offset + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((input) => {
+          const docRef = doc(colRef);
+          const payload = {
+            ...input,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: actorUid,
+          };
+          batch.set(docRef, payload);
+          created.push({ ...payload, id: docRef.id });
+        });
+        await batch.commit();
+      }
+
+      return created;
     },
 
     async update(id: string, patch: Partial<ActivityInput>) {

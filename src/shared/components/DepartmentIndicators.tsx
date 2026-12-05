@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   BarChart3,
   Calendar,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   Clock,
   FolderKanban,
   Loader2,
+  RefreshCw,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -53,26 +55,30 @@ function getCutoffDate(period: PeriodKey): string | null {
 export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ config }) => {
   const [records, setRecords] = useState<ActivityRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [period, setPeriod] = useState<PeriodKey>('30d');
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const list = await portalBackend.activities.listByDepartment(config.id);
-        if (!cancelled) setRecords(list);
-      } catch (err) {
-        console.error('Erro ao carregar indicadores:', err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
+  const loadIndicators = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const list = await portalBackend.activities.listByDepartment(config.id);
+      setRecords(list);
+    } catch (err) {
+      console.error('Erro ao carregar indicadores:', err);
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar os indicadores do departamento.'
+      );
+    } finally {
+      setLoading(false);
+    }
   }, [config.id]);
+
+  useEffect(() => {
+    loadIndicators();
+  }, [loadIndicators]);
 
   const filtered = useMemo(() => {
     const cutoff = getCutoffDate(period);
@@ -155,6 +161,27 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
     );
   }
 
+  if (loadError) {
+    return (
+      <div
+        role="alert"
+        className="py-16 px-6 flex flex-col items-center justify-center gap-3 text-center bg-white rounded-2xl border border-rose-200"
+      >
+        <AlertCircle size={28} className="text-rose-600" aria-hidden="true" />
+        <p className="text-sm font-bold text-slate-900">Falha ao carregar indicadores</p>
+        <p className="text-xs text-slate-600 max-w-md">{loadError}</p>
+        <button
+          type="button"
+          onClick={loadIndicators}
+          className="mt-1 inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+          <span>Tentar novamente</span>
+        </button>
+      </div>
+    );
+  }
+
   const maxServidor = metrics.topServidores[0]?.[1].total || 1;
   const maxAtividade = metrics.topAtividades[0]?.[1] || 1;
   const maxMonth = Math.max(...metrics.monthlySeries.map((m) => m[1]), 1);
@@ -173,13 +200,18 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-xs flex-wrap">
+        <div
+          role="group"
+          aria-label="Período de análise dos indicadores"
+          className="inline-flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-xs flex-wrap"
+        >
           {(Object.keys(PERIOD_LABELS) as PeriodKey[]).map((key) => (
             <button
               key={key}
               type="button"
+              aria-pressed={period === key}
               onClick={() => setPeriod(key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`min-h-[38px] sm:min-h-[32px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 period === key
                   ? 'bg-brand-dark text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -192,57 +224,59 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
             <ClipboardList size={22} aria-hidden="true" />
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
               Total no Período
             </p>
-            <p className="text-3xl font-extrabold text-slate-900 tabular-nums">{metrics.total}</p>
+            <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
+              {metrics.total.toLocaleString('pt-BR')}
+            </p>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
             <CheckCircle2 size={22} aria-hidden="true" />
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
               Taxa de Conclusão
             </p>
-            <p className="text-3xl font-extrabold text-emerald-700 tabular-nums">
+            <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700 tabular-nums truncate">
               {metrics.completionRate}%
             </p>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
             <Clock size={22} aria-hidden="true" />
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
               Em Andamento / Pend.
             </p>
-            <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {metrics.byStatus.em_andamento + metrics.byStatus.pendente}
+            <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
+              {(metrics.byStatus.em_andamento + metrics.byStatus.pendente).toLocaleString('pt-BR')}
             </p>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
             <Users size={22} aria-hidden="true" />
           </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
               Servidores Ativos
             </p>
-            <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
-              {metrics.activeServidores}
+            <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
+              {metrics.activeServidores.toLocaleString('pt-BR')}
             </p>
           </div>
         </div>
@@ -434,9 +468,11 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                 return (
                   <li
                     key={orig}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs min-w-0"
                   >
-                    <span className="font-semibold text-slate-800 truncate">{orig}</span>
+                    <span className="font-semibold text-slate-800 truncate" title={orig}>
+                      {orig}
+                    </span>
                     <span className="font-bold text-brand-dark tabular-nums shrink-0">
                       {count} <span className="text-slate-500 font-medium">({pct}%)</span>
                     </span>

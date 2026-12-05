@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import { canManageUsers, getAccessibleDepartments } from '../auth/rbac';
 import { USER_ROLE_LABELS } from '../types';
+import { Modal } from '../../shared/components/Modal';
 
 export const InstitutionalHeader: React.FC = () => {
   const { user, signOut, changePassword, provider } = useAuth();
@@ -33,6 +34,8 @@ export const InstitutionalHeader: React.FC = () => {
     null
   );
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
 
   const accessibleDepartments = getAccessibleDepartments(user);
   const userIsAdmin = canManageUsers(user);
@@ -45,7 +48,10 @@ export const InstitutionalHeader: React.FC = () => {
       }
     };
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        menuTriggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKey);
@@ -58,6 +64,37 @@ export const InstitutionalHeader: React.FC = () => {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [mobileNavOpen]);
+
+  const handleUserMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const container = menuContainerRef.current;
+    if (!container) return;
+    const items = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    if (items.length === 0) return;
+
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(currentIdx + 1) % items.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(currentIdx - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
 
   const handleLogout = async () => {
     setMenuOpen(false);
@@ -131,6 +168,10 @@ export const InstitutionalHeader: React.FC = () => {
             <img
               src="/assets/branding/logo-planejamento-dark.png"
               alt="Secretaria de Planejamento Urbano — Prefeitura Municipal de Itaquaquecetuba"
+              width={900}
+              height={193}
+              decoding="async"
+              fetchPriority="high"
               className="hidden sm:block h-11 md:h-12 w-auto object-contain"
             />
 
@@ -139,7 +180,11 @@ export const InstitutionalHeader: React.FC = () => {
               <img
                 src="/assets/branding/brasao-pmi.png"
                 alt="Brasão Prefeitura de Itaquaquecetuba"
-                className="h-10 w-auto object-contain"
+                width={103}
+                height={103}
+                decoding="async"
+                fetchPriority="high"
+                className="h-10 w-10 object-contain"
               />
               <div className="flex flex-col items-end leading-[1.05] font-display">
                 <span className="text-[11px] font-normal text-white/90">Secretaria de</span>
@@ -235,12 +280,24 @@ export const InstitutionalHeader: React.FC = () => {
             <div className="flex items-center gap-2">
               <div className="relative" ref={dropdownRef}>
                 <button
+                  ref={menuTriggerRef}
                   type="button"
                   onClick={() => setMenuOpen((prev) => !prev)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setMenuOpen(true);
+                      requestAnimationFrame(() => {
+                        menuContainerRef.current
+                          ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+                          ?.focus();
+                      });
+                    }
+                  }}
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
                   aria-label={`Menu do servidor ${user.nome}`}
-                  className="flex items-center gap-2.5 min-h-[42px] pl-2 pr-3 py-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/18 transition-colors cursor-pointer"
+                  className="flex items-center gap-2.5 min-h-[44px] pl-2 pr-3 py-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/18 transition-colors cursor-pointer"
                 >
                   <span className="w-7 h-7 rounded-lg bg-brand-primary text-white text-xs font-bold flex items-center justify-center shrink-0">
                     {initials}
@@ -262,7 +319,9 @@ export const InstitutionalHeader: React.FC = () => {
 
                 {menuOpen && (
                   <div
+                    ref={menuContainerRef}
                     role="menu"
+                    onKeyDown={handleUserMenuKeyDown}
                     className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50"
                   >
                     <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
@@ -294,7 +353,7 @@ export const InstitutionalHeader: React.FC = () => {
                         type="button"
                         role="menuitem"
                         onClick={openPasswordModal}
-                        className="w-full min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-2 transition-colors cursor-pointer"
+                        className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-2 transition-colors cursor-pointer"
                       >
                         <KeyRound size={15} aria-hidden="true" />
                         <span>Alterar minha senha</span>
@@ -304,7 +363,7 @@ export const InstitutionalHeader: React.FC = () => {
                         type="button"
                         role="menuitem"
                         onClick={handleLogout}
-                        className="w-full min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+                        className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
                       >
                         <LogOut size={15} aria-hidden="true" />
                         <span>Sair do Portal</span>
@@ -319,25 +378,35 @@ export const InstitutionalHeader: React.FC = () => {
                 type="button"
                 onClick={() => setMobileNavOpen((prev) => !prev)}
                 aria-expanded={mobileNavOpen}
-                aria-label="Abrir menu de navegação"
-                className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                aria-controls="portal-mobile-nav"
+                aria-label={mobileNavOpen ? 'Fechar menu de navegação' : 'Abrir menu de navegação'}
+                className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-white cursor-pointer"
               >
                 {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
               </button>
             </div>
           )}
         </div>
+      </div>
 
-        {/* Menu Mobile Expandido */}
-        {user && mobileNavOpen && (
+      {/* Gaveta Mobile em Overlay (não altera altura do header nem desloca sub-navs sticky) */}
+      {user && mobileNavOpen && (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setMobileNavOpen(false)}
+            className="md:hidden fixed inset-0 top-[var(--portal-header-h)] bg-slate-950/45 backdrop-blur-[1px] z-30"
+          />
           <nav
+            id="portal-mobile-nav"
             aria-label="Navegação mobile"
-            className="md:hidden pb-4 pt-2 border-t border-white/15 flex flex-col gap-1"
+            className="md:hidden absolute inset-x-0 top-full z-40 bg-brand-dark border-t border-white/15 border-b-2 border-b-brand-primary shadow-xl px-4 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] flex flex-col gap-1"
           >
             <Link
               to="/"
-              className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
-                isActive('/') ? 'bg-white/20 text-white' : 'text-white/85 hover:bg-white/10'
+              aria-current={isActive('/') ? 'page' : undefined}
+              className={`flex items-center gap-2.5 min-h-[44px] px-3.5 rounded-xl text-sm font-semibold ${
+                isActive('/') ? 'bg-white/20 text-white' : 'text-white/90 hover:bg-white/10'
               }`}
             >
               <Home size={16} aria-hidden="true" />
@@ -347,10 +416,11 @@ export const InstitutionalHeader: React.FC = () => {
             {accessibleDepartments.includes('decater') && (
               <Link
                 to="/decater"
-                className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
+                aria-current={isActive('/decater') ? 'page' : undefined}
+                className={`flex items-center gap-2.5 min-h-[44px] px-3.5 rounded-xl text-sm font-semibold ${
                   isActive('/decater')
                     ? 'bg-white/20 text-white'
-                    : 'text-white/85 hover:bg-white/10'
+                    : 'text-white/90 hover:bg-white/10'
                 }`}
               >
                 <Building2 size={16} aria-hidden="true" />
@@ -361,8 +431,9 @@ export const InstitutionalHeader: React.FC = () => {
             {accessibleDepartments.includes('degeo') && (
               <Link
                 to="/degeo"
-                className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
-                  isActive('/degeo') ? 'bg-white/20 text-white' : 'text-white/85 hover:bg-white/10'
+                aria-current={isActive('/degeo') ? 'page' : undefined}
+                className={`flex items-center gap-2.5 min-h-[44px] px-3.5 rounded-xl text-sm font-semibold ${
+                  isActive('/degeo') ? 'bg-white/20 text-white' : 'text-white/90 hover:bg-white/10'
                 }`}
               >
                 <Globe2 size={16} aria-hidden="true" />
@@ -373,7 +444,8 @@ export const InstitutionalHeader: React.FC = () => {
             {userIsAdmin && (
               <Link
                 to="/admin"
-                className={`flex items-center gap-2 min-h-[42px] px-3 rounded-lg text-sm font-semibold ${
+                aria-current={isActive('/admin') ? 'page' : undefined}
+                className={`flex items-center gap-2.5 min-h-[44px] px-3.5 rounded-xl text-sm font-semibold ${
                   isActive('/admin')
                     ? 'bg-brand-primary text-white'
                     : 'text-brand-sky hover:bg-white/10'
@@ -384,122 +456,111 @@ export const InstitutionalHeader: React.FC = () => {
               </Link>
             )}
           </nav>
-        )}
-      </div>
+        </>
+      )}
     </header>
 
       {/* Modal de Alteração de Senha */}
-      {passwordModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="change-password-title"
-          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 id="change-password-title" className="text-base font-extrabold text-slate-900">
-                Alterar Minha Senha
-              </h2>
-              <button
-                type="button"
-                onClick={() => setPasswordModalOpen(false)}
-                aria-label="Fechar modal"
-                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                <X size={18} />
-              </button>
+      <Modal
+        open={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        title="Alterar Minha Senha"
+        maxWidthClass="max-w-md"
+        closeDisabled={pwdSaving}
+        onSubmit={handleChangePassword}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={pwdSaving}
+              onClick={() => setPasswordModalOpen(false)}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Fechar
+            </button>
+            <button
+              type="submit"
+              disabled={pwdSaving}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+            >
+              {pwdSaving ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+              <span>Atualizar Senha</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {pwdFeedback && (
+            <div
+              role={pwdFeedback.type === 'error' ? 'alert' : 'status'}
+              className={`p-3 rounded-xl border text-xs font-semibold ${
+                pwdFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {pwdFeedback.text}
             </div>
+          )}
 
-            <form onSubmit={handleChangePassword} className="p-6 space-y-4">
-              {pwdFeedback && (
-                <div
-                  role={pwdFeedback.type === 'error' ? 'alert' : 'status'}
-                  className={`p-3 rounded-xl border text-xs font-semibold ${
-                    pwdFeedback.type === 'success'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      : 'bg-rose-50 border-rose-200 text-rose-800'
-                  }`}
-                >
-                  {pwdFeedback.text}
-                </div>
-              )}
+          <div>
+            <label
+              htmlFor="cp-current"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Senha Atual *
+            </label>
+            <input
+              id="cp-current"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={currentPwd}
+              onChange={(e) => setCurrentPwd(e.target.value)}
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
+            />
+          </div>
 
-              <div>
-                <label
-                  htmlFor="cp-current"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Senha Atual *
-                </label>
-                <input
-                  id="cp-current"
-                  type="password"
-                  required
-                  value={currentPwd}
-                  onChange={(e) => setCurrentPwd(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
+          <div>
+            <label
+              htmlFor="cp-new"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Nova Senha *
+            </label>
+            <input
+              id="cp-new"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={6}
+              placeholder="Mínimo 6 caracteres"
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-500"
+            />
+          </div>
 
-              <div>
-                <label
-                  htmlFor="cp-new"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Nova Senha *
-                </label>
-                <input
-                  id="cp-new"
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="Mínimo 6 caracteres"
-                  value={newPwd}
-                  onChange={(e) => setNewPwd(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cp-confirm"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Confirmar Nova Senha *
-                </label>
-                <input
-                  id="cp-confirm"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmPwd}
-                  onChange={(e) => setConfirmPwd(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPasswordModalOpen(false)}
-                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Fechar
-                </button>
-                <button
-                  type="submit"
-                  disabled={pwdSaving}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                >
-                  {pwdSaving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                  <span>Atualizar Senha</span>
-                </button>
-              </div>
-            </form>
+          <div>
+            <label
+              htmlFor="cp-confirm"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Confirmar Nova Senha *
+            </label>
+            <input
+              id="cp-confirm"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={6}
+              value={confirmPwd}
+              onChange={(e) => setConfirmPwd(e.target.value)}
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
+            />
           </div>
         </div>
-      )}
+      </Modal>
     </>
   );
 };

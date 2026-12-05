@@ -105,7 +105,6 @@ export interface DepartmentModuleConfig {
   tagline: string;
   description: string;
   coverImage: string;
-  accentColor: string;
   highlights: string[];
   suggestedActivities: string[];
   suggestedOrigens: string[];
@@ -119,27 +118,27 @@ export const ACTIVITY_STATUS_META: Record<
 > = {
   pendente: {
     label: 'Pendente',
-    bgClass: 'bg-amber-50 border-amber-200',
-    textClass: 'text-amber-800',
-    dotClass: 'bg-amber-500',
+    bgClass: 'bg-status-warning-bg border-status-warning-border',
+    textClass: 'text-status-warning',
+    dotClass: 'bg-status-warning-dot',
   },
   em_andamento: {
     label: 'Em andamento',
-    bgClass: 'bg-blue-50 border-blue-200',
-    textClass: 'text-brand-dark',
-    dotClass: 'bg-brand-primary',
+    bgClass: 'bg-status-info-bg border-status-info-border',
+    textClass: 'text-status-info',
+    dotClass: 'bg-status-info-dot',
   },
   concluida: {
     label: 'Concluída',
-    bgClass: 'bg-emerald-50 border-emerald-200',
-    textClass: 'text-emerald-800',
-    dotClass: 'bg-emerald-500',
+    bgClass: 'bg-status-success-bg border-status-success-border',
+    textClass: 'text-status-success',
+    dotClass: 'bg-status-success-dot',
   },
   arquivada: {
     label: 'Arquivada',
-    bgClass: 'bg-slate-100 border-slate-200',
-    textClass: 'text-slate-700',
-    dotClass: 'bg-slate-400',
+    bgClass: 'bg-status-neutral-bg border-status-neutral-border',
+    textClass: 'text-status-neutral',
+    dotClass: 'bg-status-neutral-dot',
   },
 };
 

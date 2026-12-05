@@ -7,8 +7,7 @@ export const decaterModuleConfig: DepartmentModuleConfig = {
   tagline: 'Cadastro Imobiliário, Censos e Gestão de Inscrições',
   description:
     'Centraliza o controle diário de demandas cadastrais, atualizações de imóveis, processos de desdobro/unificação e o acesso integrado ao sistema CIM.',
-  coverImage: '/assets/departments/decater-bg.jpg',
-  accentColor: '#075AFF',
+  coverImage: '/assets/departments/decater-bg.webp',
   highlights: [
     'Controle diário de atividades e produtividade cadastral',
     'Sistema CIM — Censo Imobiliário Municipal integrado',

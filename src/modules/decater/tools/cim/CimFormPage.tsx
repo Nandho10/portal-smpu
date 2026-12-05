@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, CheckCircle, Loader2, RotateCcw, Copy, Trash2, Clock, X } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useAuth } from '../../../../core/auth/AuthContext';
+import { ConfirmDialog, Modal } from '../../../../shared/components/Modal';
 import { CIM_BASE_PATH, CimSubNav } from './CimSubNav';
 import { cimDb as db } from './cimFirebase';
 import {
@@ -160,6 +161,18 @@ export default function CensoForm() {
   const [showDraftBanner, setShowDraftBanner] = useState(false);
   const [lastAutosaveTime, setLastAutosaveTime] = useState<string | null>(null);
   const [isAutosaving, setIsAutosaving] = useState(false);
+  const [formFeedback, setFormFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [replicateModalOpen, setReplicateModalOpen] = useState(false);
+  const [replicateQty, setReplicateQty] = useState('1');
+  const [replicateError, setReplicateError] = useState('');
+  const [confirmAction, setConfirmAction] = useState<'deleteCurrent' | 'clearForm' | null>(null);
+
+  const showFormFeedback = (type: 'success' | 'error', text: string) => {
+    setFormFeedback({ type, text });
+  };
 
   useEffect(() => {
     try {
@@ -205,7 +218,7 @@ export default function CensoForm() {
       setTimeout(() => trigger(), 150);
     } catch (err) {
       console.error('Erro ao restaurar rascunho:', err);
-      alert('Não foi possível restaurar todos os dados do rascunho.');
+      showFormFeedback('error', 'Não foi possível restaurar todos os dados do rascunho.');
     }
   };
 
@@ -271,30 +284,45 @@ export default function CensoForm() {
 
   useEffect(() => {
     if (loadId) {
+      let active = true;
       const loadData = async () => {
         try {
           const docRef = doc(db, 'censos', loadId);
           const docSnap = await getDoc(docRef);
+          if (!active) return;
           if (docSnap.exists()) {
             const data = docSnap.data();
             data.id = docSnap.id;
             reset(data);
             setTimeout(() => trigger(), 100);
+          } else {
+            showFormFeedback('error', 'A ficha solicitada não foi encontrada no banco de dados.');
           }
         } catch (error) {
           console.error('Erro ao carregar censo:', error);
+          if (active) {
+            showFormFeedback(
+              'error',
+              'Não foi possível carregar os dados desta ficha. Verifique sua conexão e recarregue a página.'
+            );
+          }
         }
       };
       loadData();
+      return () => {
+        active = false;
+      };
     }
   }, [loadId, reset, trigger]);
 
   useEffect(() => {
     if (idsList.length > 0) {
+      let active = true;
       const loadAllData = async () => {
         try {
           const promises = idsList.map((id) => getDoc(doc(db, 'censos', id)));
           const snaps = await Promise.all(promises);
+          if (!active) return;
           const docs = snaps
             .filter((snap) => snap.exists())
             .map((snap) => ({ ...snap.data(), id: snap.id }));
@@ -315,22 +343,35 @@ export default function CensoForm() {
             setActiveDocIndex(0);
             reset(sortedDocs[0]);
             setTimeout(() => trigger(), 100);
+          } else {
+            showFormFeedback('error', 'Nenhuma das fichas selecionadas foi encontrada.');
           }
         } catch (error) {
           console.error('Erro ao carregar multiplos censos:', error);
+          if (active) {
+            showFormFeedback(
+              'error',
+              'Não foi possível carregar o lote de fichas. Verifique sua conexão e recarregue a página.'
+            );
+          }
         }
       };
       loadAllData();
+      return () => {
+        active = false;
+      };
     }
   }, [idsList, reset, trigger]);
 
   const [bairrosList, setBairrosList] = useState<{ codigo: string; nome: string }[]>([]);
 
   useEffect(() => {
+    let active = true;
     const fetchBairros = async () => {
       try {
         const bairrosRef = collection(db, 'bairros');
         const snapshot = await getDocs(bairrosRef);
+        if (!active) return;
         const bairros = snapshot.docs.map((d) => d.data() as { codigo: string; nome: string });
         bairros.sort((a, b) => a.nome.localeCompare(b.nome));
         setBairrosList(bairros);
@@ -339,6 +380,9 @@ export default function CensoForm() {
       }
     };
     fetchBairros();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const [activeTab, setActiveTab] = useState<TabType>('identificacao');
@@ -364,15 +408,62 @@ export default function CensoForm() {
   };
 
   const fieldBaseClass =
-    'w-full min-h-[38px] bg-white hover:bg-slate-50/70 focus:bg-white border rounded-lg px-3 py-1.5 text-sm font-medium text-slate-900 transition-colors focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed';
+    'w-full min-h-[44px] sm:min-h-[38px] bg-white hover:bg-slate-50/70 focus:bg-white border rounded-lg px-3 py-1.5 text-base sm:text-sm font-medium text-slate-900 transition-colors focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed';
 
   const inputClass = (fieldName: string, extraClass = '') => {
     const hasError = !!errors[fieldName];
     return `${fieldBaseClass} ${extraClass} ${
       hasError
-        ? 'border-red-500 bg-red-50/30 ring-1 ring-red-200 focus:border-red-600 focus:ring-red-200'
+        ? 'border-rose-500 bg-rose-50/30 ring-1 ring-rose-200 focus:border-rose-600 focus:ring-rose-200'
         : 'border-slate-300'
     }`;
+  };
+
+  const fieldAriaProps = (fieldName: string) => {
+    const hasError = !!errors[fieldName];
+    return {
+      'aria-invalid': hasError || undefined,
+      'aria-describedby': hasError ? `${fieldName}-error` : undefined,
+    };
+  };
+
+  const renderFieldError = (fieldName: string, fallbackMessage = 'Campo obrigatório') => {
+    const err = errors[fieldName];
+    if (!err) return null;
+    const message =
+      typeof err.message === 'string' && err.message.trim() ? err.message : fallbackMessage;
+    return (
+      <p
+        id={`${fieldName}-error`}
+        role="alert"
+        className="text-[11px] font-semibold text-rose-700 mt-1"
+      >
+        {message}
+      </p>
+    );
+  };
+
+  const handleCimTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, current: TabType) => {
+    const enabledTabs = (Object.keys(TAB_LABELS) as TabType[]).filter(
+      (t) => !(t === 'construcao' && !isConstrucaoEnabled)
+    );
+    const idx = enabledTabs.indexOf(current);
+    if (idx === -1) return;
+    let nextTab: TabType | null = null;
+    if (e.key === 'ArrowRight') {
+      nextTab = enabledTabs[(idx + 1) % enabledTabs.length];
+    } else if (e.key === 'ArrowLeft') {
+      nextTab = enabledTabs[(idx - 1 + enabledTabs.length) % enabledTabs.length];
+    } else if (e.key === 'Home') {
+      nextTab = enabledTabs[0];
+    } else if (e.key === 'End') {
+      nextTab = enabledTabs[enabledTabs.length - 1];
+    }
+    if (nextTab) {
+      e.preventDefault();
+      setActiveTab(nextTab);
+      requestAnimationFrame(() => document.getElementById(`tab-${nextTab}`)?.focus());
+    }
   };
 
   const labelClass = 'block text-xs font-bold text-slate-700 mb-1';
@@ -414,22 +505,44 @@ export default function CensoForm() {
 
   const fetchCep = async (cep: string, type: 'entrega' | 'imovel') => {
     const cleanCep = cep.replace(/\D/g, '');
-    if (cleanCep.length === 8) {
-      try {
-        const response = await fetch(`https://viacep.com.br/ws/${cleanCep}/json/`);
-        const data = await response.json();
-        if (!data.erro) {
-          if (type === 'entrega') {
-            setValue('enderecoEntrega', data.logradouro);
-            setValue('bairroEntrega', `${data.bairro} / ${data.localidade} / ${data.uf}`);
-          } else {
-            setValue('endereco', data.logradouro);
-            setValue('bairroLoteamento', data.bairro);
-          }
-        }
-      } catch (e) {
-        console.error('Erro ao buscar CEP', e);
+    if (cleanCep.length !== 8) return;
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 6000);
+
+    try {
+      const response = await fetch(`https://viacep.com.br/ws/${cleanCep}/json/`, {
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
       }
+      const data = await response.json();
+      if (data.erro) {
+        showFormFeedback(
+          'error',
+          `CEP ${cleanCep} não encontrado no ViaCEP. Preencha o endereço manualmente.`
+        );
+        return;
+      }
+      if (type === 'entrega') {
+        setValue('enderecoEntrega', data.logradouro || '');
+        setValue(
+          'bairroEntrega',
+          `${data.bairro || ''} / ${data.localidade || ''} / ${data.uf || ''}`
+        );
+      } else {
+        setValue('endereco', data.logradouro || '');
+        setValue('bairroLoteamento', data.bairro || '');
+      }
+    } catch (e) {
+      console.error('Erro ao buscar CEP', e);
+      showFormFeedback(
+        'error',
+        'Não foi possível consultar o CEP no momento. Você pode preencher o endereço manualmente.'
+      );
+    } finally {
+      window.clearTimeout(timeoutId);
     }
   };
 
@@ -446,16 +559,22 @@ export default function CensoForm() {
   const handleReplicate = async () => {
     const isFormValid = await trigger();
     if (!isFormValid) {
-      alert('Por favor, preencha todos os campos obrigatórios antes de replicar.');
+      showFormFeedback(
+        'error',
+        'Preencha todos os campos obrigatórios antes de replicar esta ficha.'
+      );
       return;
     }
+    setReplicateQty('1');
+    setReplicateError('');
+    setReplicateModalOpen(true);
+  };
 
-    const qtyStr = window.prompt('Quantas cópias deseja criar?');
-    if (!qtyStr) return;
-
-    const qty = parseInt(qtyStr, 10);
+  const handleConfirmReplicate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const qty = parseInt(replicateQty, 10);
     if (isNaN(qty) || qty <= 0 || qty > 50) {
-      alert('Quantidade inválida. Digite um número de 1 a 50.');
+      setReplicateError('Quantidade inválida. Digite um número inteiro de 1 a 50.');
       return;
     }
 
@@ -500,32 +619,36 @@ export default function CensoForm() {
           second: '2-digit',
         })
       );
-    } catch (e) {
-      console.error('Erro ao salvar rascunho pós-replicação:', e);
+    } catch (err) {
+      console.error('Erro ao salvar rascunho pós-replicação:', err);
     }
 
-    alert(`${qty} cópias foram criadas e abertas nas guias superiores.`);
+    setReplicateModalOpen(false);
+    showFormFeedback(
+      'success',
+      `${qty} ${qty === 1 ? 'cópia criada' : 'cópias criadas'} e abertas no trilho superior.`
+    );
   };
 
-  const handleDeleteCurrent = async () => {
+  const handleDeleteCurrent = () => {
     if (multiDocs.length === 0 && !loadId) {
-      alert('Nenhum documento para excluir.');
+      showFormFeedback('error', 'Nenhum documento salvo ou em lote para excluir.');
       return;
     }
+    setConfirmAction('deleteCurrent');
+  };
 
+  const executeDeleteCurrent = async () => {
     let docIdToDelete = loadId;
     if (multiDocs.length > 0) {
       const docToDelete = multiDocs[activeDocIndex];
       if (docToDelete) docIdToDelete = docToDelete.id;
     }
 
-    if (!docIdToDelete) return;
-
-    const confirmDelete = window.confirm(
-      'Tem certeza que deseja excluir esta guia atual?\n\nSe a guia já estiver salva no banco de dados, ela será EXCLUÍDA PERMANENTEMENTE.'
-    );
-
-    if (!confirmDelete) return;
+    if (!docIdToDelete) {
+      setConfirmAction(null);
+      return;
+    }
 
     try {
       setIsSaving(true);
@@ -543,6 +666,7 @@ export default function CensoForm() {
       setPendingDraft(null);
       setShowDraftBanner(false);
       setLastAutosaveTime(null);
+      setConfirmAction(null);
 
       if (multiDocs.length > 0) {
         const updatedDocs = [...multiDocs];
@@ -555,15 +679,15 @@ export default function CensoForm() {
           const newIndex = activeDocIndex > 0 ? activeDocIndex - 1 : 0;
           setActiveDocIndex(newIndex);
           reset(updatedDocs[newIndex]);
+          showFormFeedback('success', 'Guia excluída com sucesso.');
         }
       } else {
         navigate(CIM_BASE_PATH);
       }
-
-      alert('Excluído com sucesso!');
     } catch (error) {
       console.error('Erro ao excluir documento:', error);
-      alert('Erro ao excluir. Tente novamente.');
+      setConfirmAction(null);
+      showFormFeedback('error', 'Erro ao excluir a ficha. Verifique sua conexão e tente novamente.');
     } finally {
       setIsSaving(false);
     }
@@ -574,7 +698,7 @@ export default function CensoForm() {
     try {
       const isFormValid = await trigger();
       if (!isFormValid) {
-        alert('Preencha todos os campos obrigatórios da aba atual.');
+        showFormFeedback('error', 'Preencha todos os campos obrigatórios da aba atual.');
         setIsSaving(false);
         return;
       }
@@ -628,7 +752,7 @@ export default function CensoForm() {
       }, 2000);
     } catch (e) {
       console.error(e);
-      alert('Erro ao salvar!');
+      showFormFeedback('error', 'Erro ao salvar a ficha. Verifique sua conexão e tente novamente.');
     } finally {
       setIsSaving(false);
     }
@@ -640,7 +764,7 @@ export default function CensoForm() {
     try {
       const isFormValid = await trigger();
       if (!isFormValid) {
-        alert('A aba atual tem erros. Preencha os campos obrigatórios.');
+        showFormFeedback('error', 'A aba atual possui campos obrigatórios pendentes.');
         setIsSaving(false);
         return;
       }
@@ -700,39 +824,43 @@ export default function CensoForm() {
       }, 2000);
     } catch (e) {
       console.error(e);
-      alert('Erro ao salvar!');
+      showFormFeedback('error', 'Erro ao salvar as fichas. Verifique sua conexão e tente novamente.');
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleClear = () => {
-    if (window.confirm('Tem certeza de que deseja limpar todos os campos do formulário?')) {
-      const currentValues = getValues();
-      const clearedValues = Object.keys(currentValues).reduce(
-        (acc, key) => {
-          acc[key] = '';
-          return acc;
-        },
-        {} as Record<string, any>
-      );
+    setConfirmAction('clearForm');
+  };
 
-      clearedValues.responsavel = userName;
-      clearedValues.dataLevantamentoInput = new Date().toISOString().split('T')[0];
+  const executeClearForm = () => {
+    const currentValues = getValues();
+    const clearedValues = Object.keys(currentValues).reduce(
+      (acc, key) => {
+        acc[key] = '';
+        return acc;
+      },
+      {} as Record<string, any>
+    );
 
-      reset(clearedValues);
+    clearedValues.responsavel = userName;
+    clearedValues.dataLevantamentoInput = new Date().toISOString().split('T')[0];
 
-      try {
-        localStorage.removeItem(draftKey);
-      } catch (e) {
-        console.error(e);
-      }
-      setPendingDraft(null);
-      setShowDraftBanner(false);
-      setLastAutosaveTime(null);
+    reset(clearedValues);
 
-      setTimeout(() => trigger(), 100);
+    try {
+      localStorage.removeItem(draftKey);
+    } catch (e) {
+      console.error(e);
     }
+    setPendingDraft(null);
+    setShowDraftBanner(false);
+    setLastAutosaveTime(null);
+    setConfirmAction(null);
+    showFormFeedback('success', 'Campos do formulário limpos.');
+
+    setTimeout(() => trigger(), 100);
   };
 
   const renderOptionsBox = (name: string, title: string, options: string[]) => {
@@ -744,74 +872,63 @@ export default function CensoForm() {
     const selectId = `opt-${name}`;
 
     return (
-      <div
-        className={`flex flex-col border h-full bg-white rounded-xl shadow-2xs hover:border-slate-300 transition-colors min-w-0 ${
-          hasError ? 'border-red-500 bg-red-50/20 ring-1 ring-red-200' : 'border-slate-200'
-        }`}
-      >
+      <div className="min-w-0">
         <label
           htmlFor={selectId}
-          className={`border-b text-center font-bold py-2 px-2 min-h-[38px] flex items-center justify-center leading-tight text-[11px] rounded-t-xl cursor-pointer ${
-            hasError
-              ? 'bg-red-50 border-red-200 text-red-800'
-              : 'bg-slate-50 border-slate-200 text-slate-800'
+          className={`block text-[11px] font-bold uppercase tracking-wide mb-1 truncate ${
+            hasError ? 'text-rose-700' : 'text-slate-700'
           }`}
+          title={title}
         >
           {title}
-          {isFieldRequired && <span className="text-red-600 ml-0.5">*</span>}
+          {isFieldRequired && <span className="text-rose-600 ml-0.5">*</span>}
         </label>
-
-        <ul className="p-2.5 flex-grow flex flex-col gap-1 text-[11px] leading-snug font-medium text-slate-600">
-          {options.map((opt) => (
-            <li key={opt} className="truncate" title={opt}>
-              {opt}
-            </li>
-          ))}
-        </ul>
-
-        <div
-          className={`p-2 flex justify-center items-center border-t bg-slate-50/60 shrink-0 rounded-b-xl ${
-            hasError ? 'border-red-200' : 'border-slate-200'
+        <select
+          id={selectId}
+          aria-invalid={hasError || undefined}
+          aria-describedby={hasError ? `${name}-error` : undefined}
+          {...register(name, {
+            required: isFieldRequired && !isGroupField,
+            validate: isGroupField
+              ? () => {
+                  if (!isConstrucaoEnabled) return true;
+                  return isOneOfGroupSelected || 'Obrigatório selecionar um tipo';
+                }
+              : undefined,
+            onChange: isGroupField
+              ? (e) => {
+                  const val = e.target.value;
+                  if (val) {
+                    CONSTRUCAO_GROUP.forEach((f) => {
+                      if (f !== name) setValue(f, '');
+                    });
+                  }
+                  trigger(CONSTRUCAO_GROUP);
+                }
+              : undefined,
+          })}
+          disabled={isConstrucaoField && !isConstrucaoEnabled}
+          className={`w-full min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border text-base sm:text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            hasError
+              ? 'border-rose-500 bg-rose-50/40 text-rose-900 ring-1 ring-rose-200 focus:border-rose-600'
+              : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400 focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20'
           }`}
         >
-          <select
-            id={selectId}
-            aria-invalid={hasError}
-            {...register(name, {
-              required: isFieldRequired && !isGroupField,
-              validate: isGroupField
-                ? () => {
-                    if (!isConstrucaoEnabled) return true;
-                    return isOneOfGroupSelected || 'Obrigatório selecionar um tipo';
-                  }
-                : undefined,
-              onChange: isGroupField
-                ? (e) => {
-                    const val = e.target.value;
-                    if (val) {
-                      CONSTRUCAO_GROUP.forEach((f) => {
-                        if (f !== name) setValue(f, '');
-                      });
-                    }
-                    trigger(CONSTRUCAO_GROUP);
-                  }
-                : undefined,
-            })}
-            disabled={isConstrucaoField && !isConstrucaoEnabled}
-            className="w-full min-h-[36px] text-center border border-slate-300 bg-white text-xs font-bold text-slate-900 rounded-lg focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/25 cursor-pointer px-2 py-1 shadow-2xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <option value="">—</option>
-            {options.map((opt) => {
-              const match = opt.match(/^([0-9a-zA-Z]+)/);
-              const code = match ? match[1] : opt;
-              return (
-                <option key={opt} value={code}>
-                  {opt}
-                </option>
-              );
-            })}
-          </select>
-        </div>
+          <option value="">Selecionar...</option>
+          {options.map((opt) => {
+            const match = opt.match(/^([0-9a-zA-Z]+)/);
+            const code = match ? match[1] : opt;
+            return (
+              <option key={opt} value={code}>
+                {opt}
+              </option>
+            );
+          })}
+        </select>
+        {renderFieldError(
+          name,
+          isGroupField ? 'Selecione ao menos um tipo construtivo' : 'Seleção obrigatória'
+        )}
       </div>
     );
   };
@@ -842,10 +959,32 @@ export default function CensoForm() {
           <div
             role="status"
             aria-live="polite"
-            className="mb-4 bg-emerald-600 text-white px-4 py-2.5 rounded-xl flex items-center font-bold shadow-md animate-fade-in text-sm"
+            className="mb-4 bg-emerald-700 text-white px-4 py-2.5 rounded-xl flex items-center font-bold shadow-md animate-fade-up text-sm"
           >
             <CheckCircle size={18} className="mr-2 shrink-0" aria-hidden="true" />
             <span>Salvo com sucesso!</span>
+          </div>
+        )}
+
+        {formFeedback && (
+          <div
+            role={formFeedback.type === 'error' ? 'alert' : 'status'}
+            aria-live="polite"
+            className={`mb-4 rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 animate-fade-up ${
+              formFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            <span>{formFeedback.text}</span>
+            <button
+              type="button"
+              onClick={() => setFormFeedback(null)}
+              aria-label="Fechar aviso"
+              className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
           </div>
         )}
 
@@ -853,7 +992,7 @@ export default function CensoForm() {
         {showDraftBanner && pendingDraft && (
           <section
             aria-label="Recuperação de rascunho"
-            className="bg-amber-50 border border-amber-300 rounded-xl p-4 mb-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in"
+            className="bg-amber-50 border border-amber-300 rounded-xl p-4 mb-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-up"
           >
             <div className="flex items-start gap-3">
               <div className="p-2 bg-amber-100 text-amber-800 rounded-lg shrink-0">
@@ -900,184 +1039,63 @@ export default function CensoForm() {
           </section>
         )}
 
-        <form onSubmit={handleSaveAll} className="space-y-6">
-          {/* Action Bar (Sticky at Top) */}
-          <div className="sticky top-0 bg-surface-page/95 backdrop-blur-xs p-3 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3 z-30">
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={handleReplicate}
-                disabled={isSaving}
-                className={`min-h-[38px] bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 px-3.5 py-2 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 ${
-                  isSaving ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                }`}
-                title="Replicar dados preenchidos"
-              >
-                <Copy size={14} aria-hidden="true" />
-                <span>Replicar</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleClear}
-                className="min-h-[38px] bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3.5 py-2 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer"
-                title="Limpar todos os campos"
-              >
-                <RotateCcw size={14} aria-hidden="true" />
-                <span>Limpar</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDeleteCurrent}
-                disabled={isSaving}
-                className={`min-h-[38px] bg-white hover:bg-rose-50 border border-rose-300 text-rose-700 px-3.5 py-2 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 ${
-                  isSaving ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                }`}
-                title="Excluir aba atual"
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                <span>Excluir</span>
-              </button>
-
-              {multiDocs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleSaveCurrent}
-                  disabled={!isValid || isSaving}
-                  className={`min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 ${
-                    !isValid || isSaving
-                      ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
-                      : 'bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 cursor-pointer'
-                  }`}
-                  title="Salvar apenas a aba atual no banco de dados"
-                >
-                  {isSaving ? (
-                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Save size={14} aria-hidden="true" />
-                  )}
-                  <span>Salvar aba atual</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleSaveAll}
-                disabled={!isValid || isSaving}
-                className={`min-h-[38px] px-4 py-2 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 ${
-                  !isValid || isSaving
-                    ? 'bg-slate-300 text-slate-600 cursor-not-allowed'
-                    : 'bg-brand-dark hover:bg-brand-darker text-white shadow-xs cursor-pointer'
-                }`}
-                title={
-                  multiDocs.length > 0
-                    ? 'Salvar TODAS as guias no banco de dados'
-                    : 'Salvar no banco de dados'
-                }
-              >
-                {isSaving ? (
-                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                ) : (
-                  <Save size={14} aria-hidden="true" />
-                )}
-                <span>{multiDocs.length > 0 ? 'Salvar todos' : 'Salvar'}</span>
-              </button>
-            </div>
-
-            {/* Status do Autosave */}
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex items-center gap-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 px-3 py-1.5 rounded-lg"
-            >
-              {isAutosaving ? (
-                <>
-                  <Loader2 size={14} className="animate-spin text-amber-600" aria-hidden="true" />
-                  <span className="text-amber-800 font-bold">Salvando rascunho...</span>
-                </>
-              ) : lastAutosaveTime ? (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true" />
-                  <span className="text-slate-700 tabular-nums">
-                    Rascunho salvo às <strong className="text-slate-900">{lastAutosaveTime}</strong>
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-slate-400" aria-hidden="true" />
-                  <span className="text-slate-600">Autosave ativo</span>
-                </>
-              )}
-            </div>
-          </div>
-
+        <form onSubmit={handleSaveAll} className="space-y-4">
           {/* DOCUMENT SHEET */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 text-slate-800 font-sans shadow-sm">
-            {/* Header Document */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-slate-200 rounded-xl p-4 mb-5 bg-slate-50/70">
-              <div className="flex items-center gap-3">
-                <div className="h-12 px-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-center font-extrabold text-brand-dark text-xs tracking-wider shrink-0">
-                  DECATER
-                </div>
-                <div className="text-xs font-bold leading-snug">
-                  <div className="text-brand-dark">PREFEITURA MUNICIPAL DE ITAQUAQUECETUBA</div>
-                  <div className="text-slate-600 font-semibold text-[11px]">
-                    Secretaria de Planejamento Urbano
-                  </div>
-                </div>
-              </div>
-              <div className="sm:text-right">
-                <h2 className="text-base font-extrabold text-slate-900">
-                  Ficha de Atualização Cadastral
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 text-slate-800 font-sans shadow-xs">
+            {/* Título conciso da Ficha + Abas de Seção */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-4 mb-5">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+                  Ficha de Atualização Cadastral (FAC)
                 </h2>
-                <p className="text-xs font-medium text-slate-600">
-                  DECATER — Departamento de Cadastro Territorial
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Preencha as seções obrigatórias marcadas com * para liberar o salvamento.
                 </p>
               </div>
-            </div>
 
-            {/* TABS NAVIGATION */}
-            <div
-              role="tablist"
-              aria-label="Seções da ficha cadastral"
-              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 border-b border-slate-200 pb-4 mb-5"
-            >
-              {(Object.keys(TAB_LABELS) as TabType[]).map((tab) => {
-                const disabledTab = tab === 'construcao' && !isConstrucaoEnabled;
-                const isSelected = activeTab === tab;
-                const tabHasError = hasTabError(tab);
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    id={`tab-${tab}`}
-                    aria-selected={isSelected}
-                    aria-controls={`panel-${tab}`}
-                    onClick={() => {
-                      if (disabledTab) return;
-                      setActiveTab(tab);
-                    }}
-                    disabled={disabledTab}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl font-bold text-xs tracking-wide transition-colors relative border ${
-                      disabledTab
-                        ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
-                        : isSelected
-                          ? 'bg-brand-dark text-white border-brand-dark shadow-xs cursor-pointer'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-brand-dark cursor-pointer'
-                    }`}
-                  >
-                    {TAB_LABELS[tab]}
-                    {tabHasError && (
-                      <span
-                        aria-label="Aba contém campos obrigatórios pendentes"
-                        className="absolute -top-1 -right-1 w-3 h-3 bg-red-600 border-2 border-white rounded-full animate-pulse"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+              <div
+                role="tablist"
+                aria-label="Seções da ficha cadastral"
+                className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 shrink-0"
+              >
+                {(Object.keys(TAB_LABELS) as TabType[]).map((tab) => {
+                  const disabledTab = tab === 'construcao' && !isConstrucaoEnabled;
+                  const isSelected = activeTab === tab;
+                  const tabHasError = hasTabError(tab);
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      role="tab"
+                      id={`tab-${tab}`}
+                      tabIndex={isSelected ? 0 : -1}
+                      aria-selected={isSelected}
+                      aria-controls={`panel-${tab}`}
+                      onClick={() => {
+                        if (disabledTab) return;
+                        setActiveTab(tab);
+                      }}
+                      onKeyDown={(e) => handleCimTabKeyDown(e, tab)}
+                      disabled={disabledTab}
+                      className={`min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl font-bold text-xs tracking-wide whitespace-nowrap shrink-0 transition-colors relative border ${
+                        disabledTab
+                          ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                          : isSelected
+                            ? 'bg-brand-dark text-white border-brand-dark shadow-xs cursor-pointer'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-brand-dark cursor-pointer'
+                      }`}
+                    >
+                      {TAB_LABELS[tab]}
+                      {tabHasError && (
+                        <span
+                          aria-label="Aba contém campos obrigatórios pendentes"
+                          className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-rose-600 border-2 border-white rounded-full"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* TAB: IDENTIFICAÇÃO */}
@@ -1085,7 +1103,7 @@ export default function CensoForm() {
               id="panel-identificacao"
               role="tabpanel"
               aria-labelledby="tab-identificacao"
-              className={activeTab === 'identificacao' ? 'animate-fade-in space-y-5' : 'hidden'}
+              className={activeTab === 'identificacao' ? 'animate-fade-up space-y-5' : 'hidden'}
             >
               {/* Levantamento */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-slate-50/60 border border-slate-200 rounded-xl">
@@ -1103,41 +1121,46 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="dataLevantamentoInput" className={labelClass}>
-                    Data do Levantamento <span className="text-red-600">*</span>
+                    Data do Levantamento <span className="text-rose-600">*</span>
                   </label>
                   <input
                     id="dataLevantamentoInput"
                     type="date"
+                    {...fieldAriaProps('dataLevantamentoInput')}
                     {...register('dataLevantamentoInput', { required: true })}
                     className={inputClass('dataLevantamentoInput')}
                   />
+                  {renderFieldError('dataLevantamentoInput', 'Informe a data do levantamento')}
                 </div>
                 <div>
                   <label htmlFor="atualizacaoFeita" className={labelClass}>
-                    Atualização feita através de <span className="text-red-600">*</span>
+                    Atualização feita através de <span className="text-rose-600">*</span>
                   </label>
                   <input
                     id="atualizacaoFeita"
                     type="text"
+                    {...fieldAriaProps('atualizacaoFeita')}
                     {...register('atualizacaoFeita', { required: true })}
                     className={inputClass('atualizacaoFeita')}
                   />
+                  {renderFieldError('atualizacaoFeita', 'Informe a origem da atualização')}
                 </div>
               </div>
 
               {/* Inscrição Cadastral e Anterior */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
                 <fieldset className="border border-slate-200 rounded-xl p-4 bg-white">
                   <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
-                    Inscrição Cadastral <span className="text-red-600">*</span>
+                    Inscrição Cadastral <span className="text-rose-600">*</span>
                   </legend>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 mt-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5 mt-2">
                     <div>
                       <label htmlFor="icFolha" className="block text-[11px] font-bold text-slate-600 mb-1">
                         Folha
                       </label>
                       <select
                         id="icFolha"
+                        {...fieldAriaProps('icFolha')}
                         {...register('icFolha', { required: true })}
                         className={inputClass('icFolha', 'text-center px-1.5 font-mono text-xs cursor-pointer')}
                       >
@@ -1146,6 +1169,7 @@ export default function CensoForm() {
                           <option key={opt} value={opt}>{opt}</option>
                         ))}
                       </select>
+                      {renderFieldError('icFolha', 'Obrigatório')}
                     </div>
                     <div>
                       <label htmlFor="icParam" className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -1153,6 +1177,7 @@ export default function CensoForm() {
                       </label>
                       <select
                         id="icParam"
+                        {...fieldAriaProps('icParam')}
                         {...register('icParam', { required: true })}
                         className={inputClass('icParam', 'text-center px-1.5 font-mono text-xs cursor-pointer')}
                       >
@@ -1161,36 +1186,42 @@ export default function CensoForm() {
                           <option key={opt} value={opt}>{opt}</option>
                         ))}
                       </select>
+                      {renderFieldError('icParam', 'Obrigatório')}
                     </div>
                     <div>
                       <label htmlFor="icQuadra" className="block text-[11px] font-bold text-slate-600 mb-1">
                         Quadra
                       </label>
-                      <input id="icQuadra" type="text" {...register('icQuadra', { required: true })} className={inputClass('icQuadra', 'text-center px-1.5 font-mono text-xs')} />
+                      <input id="icQuadra" type="text" {...fieldAriaProps('icQuadra')} {...register('icQuadra', { required: true })} className={inputClass('icQuadra', 'text-center px-1.5 font-mono text-xs')} />
+                      {renderFieldError('icQuadra', 'Obrigatório')}
                     </div>
                     <div>
                       <label htmlFor="icLoteCTM" className="block text-[11px] font-bold text-slate-600 mb-1">
                         Lote CTM
                       </label>
-                      <input id="icLoteCTM" type="text" {...register('icLoteCTM', { required: true })} className={inputClass('icLoteCTM', 'text-center px-1.5 font-mono text-xs')} />
+                      <input id="icLoteCTM" type="text" {...fieldAriaProps('icLoteCTM')} {...register('icLoteCTM', { required: true })} className={inputClass('icLoteCTM', 'text-center px-1.5 font-mono text-xs')} />
+                      {renderFieldError('icLoteCTM', 'Obrigatório')}
                     </div>
                     <div>
                       <label htmlFor="icBloco" className="block text-[11px] font-bold text-slate-600 mb-1">
                         Bloco
                       </label>
-                      <input id="icBloco" type="text" {...register('icBloco', { required: true })} className={inputClass('icBloco', 'text-center px-1.5 font-mono text-xs')} />
+                      <input id="icBloco" type="text" {...fieldAriaProps('icBloco')} {...register('icBloco', { required: true })} className={inputClass('icBloco', 'text-center px-1.5 font-mono text-xs')} />
+                      {renderFieldError('icBloco', 'Obrigatório')}
                     </div>
                     <div>
                       <label htmlFor="icEconomia" className="block text-[11px] font-bold text-slate-600 mb-1">
                         Economia
                       </label>
-                      <input id="icEconomia" type="text" {...register('icEconomia', { required: true })} className={inputClass('icEconomia', 'text-center px-1.5 font-mono text-xs')} />
+                      <input id="icEconomia" type="text" {...fieldAriaProps('icEconomia')} {...register('icEconomia', { required: true })} className={inputClass('icEconomia', 'text-center px-1.5 font-mono text-xs')} />
+                      {renderFieldError('icEconomia', 'Obrigatório')}
                     </div>
                     <div>
                       <label htmlFor="icFace" className="block text-[11px] font-bold text-slate-600 mb-1">
                         Face
                       </label>
-                      <input id="icFace" type="text" {...register('icFace', { required: true })} className={inputClass('icFace', 'text-center px-1.5 font-mono text-xs')} />
+                      <input id="icFace" type="text" {...fieldAriaProps('icFace')} {...register('icFace', { required: true })} className={inputClass('icFace', 'text-center px-1.5 font-mono text-xs')} />
+                      {renderFieldError('icFace', 'Obrigatório')}
                     </div>
                   </div>
                 </fieldset>
@@ -1199,7 +1230,7 @@ export default function CensoForm() {
                   <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
                     Inscrição Anterior
                   </legend>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 mt-2">
                     <div>
                       <label htmlFor="iaFolha" className="block text-[11px] font-bold text-slate-600 mb-1">
                         Folha
@@ -1283,7 +1314,7 @@ export default function CensoForm() {
               id="panel-localizacao"
               role="tabpanel"
               aria-labelledby="tab-localizacao"
-              className={activeTab === 'localizacao' ? 'animate-fade-in space-y-5' : 'hidden'}
+              className={activeTab === 'localizacao' ? 'animate-fade-up space-y-5' : 'hidden'}
             >
               {/* Endereço de Entrega */}
               <fieldset className="border border-slate-200 rounded-xl p-4 bg-white space-y-4">
@@ -1320,31 +1351,35 @@ export default function CensoForm() {
               {/* Local do Imóvel */}
               <fieldset className="border border-slate-200 rounded-xl p-4 bg-white space-y-4">
                 <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
-                  Local do Imóvel <span className="text-red-600">*</span>
+                  Local do Imóvel <span className="text-rose-600">*</span>
                 </legend>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-2">
                     <label htmlFor="cep" className={labelClass}>
-                      CEP <span className="text-red-600">*</span>
+                      CEP <span className="text-rose-600">*</span>
                     </label>
                     <input
                       id="cep"
                       type="text"
+                      {...fieldAriaProps('cep')}
                       {...register('cep', { required: true, onBlur: (e) => fetchCep(e.target.value, 'imovel') })}
                       className={inputClass('cep')}
                     />
+                    {renderFieldError('cep', 'Informe o CEP')}
                   </div>
                   <div className="lg:col-span-5">
                     <label htmlFor="endereco" className={labelClass}>
-                      Logradouro <span className="text-red-600">*</span>
+                      Logradouro <span className="text-rose-600">*</span>
                     </label>
-                    <input id="endereco" type="text" {...register('endereco', { required: true })} className={inputClass('endereco')} />
+                    <input id="endereco" type="text" {...fieldAriaProps('endereco')} {...register('endereco', { required: true })} className={inputClass('endereco')} />
+                    {renderFieldError('endereco', 'Informe o logradouro')}
                   </div>
                   <div className="lg:col-span-2">
                     <label htmlFor="numero" className={labelClass}>
-                      Nº <span className="text-red-600">*</span>
+                      Nº <span className="text-rose-600">*</span>
                     </label>
-                    <input id="numero" type="text" {...register('numero', { required: true })} className={inputClass('numero')} />
+                    <input id="numero" type="text" {...fieldAriaProps('numero')} {...register('numero', { required: true })} className={inputClass('numero')} />
+                    {renderFieldError('numero', 'Informe o número')}
                   </div>
                   <div className="lg:col-span-3">
                     <label htmlFor="complemento" className={labelClass}>
@@ -1357,24 +1392,27 @@ export default function CensoForm() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-2">
                     <label htmlFor="codigoBairro" className={labelClass}>
-                      Código <span className="text-red-600">*</span>
+                      Código <span className="text-rose-600">*</span>
                     </label>
                     <input
                       id="codigoBairro"
                       type="text"
                       maxLength={4}
+                      {...fieldAriaProps('codigoBairro')}
                       {...register('codigoBairro', { required: true })}
                       className={inputClass('codigoBairro', 'text-center font-mono')}
                     />
+                    {renderFieldError('codigoBairro', 'Informe o código')}
                   </div>
                   <div className="lg:col-span-6">
                     <label htmlFor="bairroLoteamento" className={labelClass}>
-                      Bairro ou Loteamento <span className="text-red-600">*</span>
+                      Bairro ou Loteamento <span className="text-rose-600">*</span>
                     </label>
                     <input
                       id="bairroLoteamento"
                       type="text"
                       list="bairros-list"
+                      {...fieldAriaProps('bairroLoteamento')}
                       {...register('bairroLoteamento', {
                         required: true,
                         onChange: (e) => {
@@ -1387,6 +1425,7 @@ export default function CensoForm() {
                       })}
                       className={inputClass('bairroLoteamento')}
                     />
+                    {renderFieldError('bairroLoteamento', 'Informe o bairro ou loteamento')}
                     <datalist id="bairros-list">
                       {bairrosList.map((b, i) => (
                         <option key={i} value={b.nome} />
@@ -1421,36 +1460,39 @@ export default function CensoForm() {
               id="panel-terreno"
               role="tabpanel"
               aria-labelledby="tab-terreno"
-              className={activeTab === 'terreno' ? 'animate-fade-in space-y-5' : 'hidden'}
+              className={activeTab === 'terreno' ? 'animate-fade-up space-y-6' : 'hidden'}
             >
-              <div className="bg-blue-50 text-brand-dark border border-blue-200 rounded-xl text-center font-bold text-xs uppercase py-2.5 tracking-wider">
-                Características do Terreno
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 bg-white border border-slate-200 rounded-xl">
+              <fieldset className="border border-slate-200 rounded-xl p-4 bg-white">
+                <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
+                  Dimensões e Testadas
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-2">
                 <div>
                   <label htmlFor="areaTerreno" className={labelClass}>
-                    Área Terreno (m²) <span className="text-red-600">*</span>
+                    Área Terreno (m²) <span className="text-rose-600">*</span>
                   </label>
                   <input
                     id="areaTerreno"
                     type="number"
                     step="0.01"
+                    {...fieldAriaProps('areaTerreno')}
                     {...register('areaTerreno', {
                       required: true,
                       onBlur: (e) => handleDecimalFormat(e, 'areaTerreno'),
                     })}
                     className={inputClass('areaTerreno', 'text-right font-bold tabular-nums')}
                   />
+                  {renderFieldError('areaTerreno', 'Informe a área do terreno')}
                 </div>
                 <div>
                   <label htmlFor="areaOcupada" className={labelClass}>
-                    Área Ocupada (m²) <span className="text-red-600">*</span>
+                    Área Ocupada (m²) <span className="text-rose-600">*</span>
                   </label>
                   <input
                     id="areaOcupada"
                     type="number"
                     step="0.01"
+                    {...fieldAriaProps('areaOcupada')}
                     {...register('areaOcupada', {
                       required: true,
                       onBlur: (e) => handleDecimalFormat(e, 'areaOcupada'),
@@ -1458,28 +1500,32 @@ export default function CensoForm() {
                     })}
                     className={inputClass('areaOcupada', 'text-right font-bold tabular-nums')}
                   />
+                  {renderFieldError('areaOcupada', 'Informe a área ocupada')}
                 </div>
                 <div>
                   <label htmlFor="testadaPrincipal" className={labelClass}>
-                    Testada Princ. (m) <span className="text-red-600">*</span>
+                    Testada Princ. (m) <span className="text-rose-600">*</span>
                   </label>
                   <input
                     id="testadaPrincipal"
                     type="number"
                     step="0.01"
+                    {...fieldAriaProps('testadaPrincipal')}
                     {...register('testadaPrincipal', {
                       required: true,
                       onBlur: (e) => handleDecimalFormat(e, 'testadaPrincipal'),
                     })}
                     className={inputClass('testadaPrincipal', 'text-right font-bold tabular-nums')}
                   />
+                  {renderFieldError('testadaPrincipal', 'Informe a testada principal')}
                 </div>
                 <div>
                   <label htmlFor="qtdTestadas" className={labelClass}>
-                    Qtd. Testadas <span className="text-red-600">*</span>
+                    Qtd. Testadas <span className="text-rose-600">*</span>
                   </label>
                   <select
                     id="qtdTestadas"
+                    {...fieldAriaProps('qtdTestadas')}
                     {...register('qtdTestadas', { required: true })}
                     className={inputClass('qtdTestadas', 'cursor-pointer')}
                   >
@@ -1489,8 +1535,10 @@ export default function CensoForm() {
                     <option value="4">4 Testadas</option>
                     <option value="5">5 Testadas</option>
                   </select>
+                  {renderFieldError('qtdTestadas', 'Selecione a quantidade de testadas')}
                 </div>
-              </div>
+                </div>
+              </fieldset>
 
               {qtdTestadasNum > 1 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-slate-50/60 border border-slate-200 rounded-xl">
@@ -1525,9 +1573,12 @@ export default function CensoForm() {
                 </div>
               )}
 
-              {/* Terreno Cartões Opções */}
-              <div className="p-3 bg-slate-50/50 border border-slate-200 rounded-xl">
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              {/* Atributos Codificados do Terreno */}
+              <fieldset className="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
+                <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
+                  Classificação e Características do Terreno
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 mt-2">
                   {renderOptionsBox('cobranca', 'Código Cobrança', ['0 Normal', '1 Isento', '2 Imune', '3 Não Incidente'])}
                   {renderOptionsBox('estadoEdificacao', 'Estado Edificação', ['0 Nenhuma', '1 Paralizada/And.', '2 Condenada', '3 Em Demolição', '4 Nat. Temp.', '5 Construído', '6 Especial'])}
                   {renderOptionsBox('forma', 'Forma', ['1 Regular', '2 Irregular'])}
@@ -1538,7 +1589,7 @@ export default function CensoForm() {
                   {renderOptionsBox('benfeitorias', 'Benfeitorias', ['0 Nenhum', '1 Muro Fecho', '2 Muro Gradil', '3 Muro F./Grad.', '4 Calçada', '5 Muro e Calçada'])}
                   {renderOptionsBox('catProprietario', 'Categoria Proprietário', ['1 Particular', '2 Municipal', '3 Estadual', '4 Federal', '5 Paraestatal'])}
                 </div>
-              </div>
+              </fieldset>
             </div>
 
             {/* TAB: CONSTRUÇÃO */}
@@ -1546,74 +1597,86 @@ export default function CensoForm() {
               id="panel-construcao"
               role="tabpanel"
               aria-labelledby="tab-construcao"
-              className={activeTab === 'construcao' ? 'animate-fade-in space-y-5' : 'hidden'}
+              className={activeTab === 'construcao' ? 'animate-fade-up space-y-6' : 'hidden'}
             >
-              <div className="bg-blue-50 text-brand-dark border border-blue-200 rounded-xl text-center font-bold text-xs uppercase py-2.5 tracking-wider">
-                Características da Construção
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 bg-white border border-slate-200 rounded-xl">
+              <fieldset className="border border-slate-200 rounded-xl p-4 bg-white">
+                <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
+                  Áreas e Pavimentos
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-2">
                 <div>
                   <label htmlFor="areaEdificada" className={labelClass}>
-                    Área Edificada (m²) {isConstrucaoEnabled && <span className="text-red-600">*</span>}
+                    Área Edificada (m²) {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
                   </label>
                   <input
                     id="areaEdificada"
                     type="number"
                     step="0.01"
                     disabled={!isConstrucaoEnabled}
+                    {...fieldAriaProps('areaEdificada')}
                     {...register('areaEdificada', {
                       required: isConstrucaoEnabled,
                       onBlur: (e) => handleDecimalFormat(e, 'areaEdificada'),
                     })}
                     className={inputClass('areaEdificada', 'text-right font-bold tabular-nums')}
                   />
+                  {renderFieldError('areaEdificada', 'Informe a área edificada')}
                 </div>
                 <div>
                   <label htmlFor="qtdePavimentos" className={labelClass}>
-                    Qtd Pavimentos {isConstrucaoEnabled && <span className="text-red-600">*</span>}
+                    Qtd Pavimentos {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
                   </label>
                   <input
                     id="qtdePavimentos"
                     type="number"
                     disabled={!isConstrucaoEnabled}
+                    {...fieldAriaProps('qtdePavimentos')}
                     {...register('qtdePavimentos', { required: isConstrucaoEnabled })}
                     className={inputClass('qtdePavimentos', 'text-center font-bold tabular-nums')}
                   />
+                  {renderFieldError('qtdePavimentos', 'Informe os pavimentos')}
                 </div>
                 <div>
                   <label htmlFor="qtdeEdificacoes" className={labelClass}>
-                    Qtd Edificações {isConstrucaoEnabled && <span className="text-red-600">*</span>}
+                    Qtd Edificações {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
                   </label>
                   <input
                     id="qtdeEdificacoes"
                     type="number"
                     disabled={!isConstrucaoEnabled}
+                    {...fieldAriaProps('qtdeEdificacoes')}
                     {...register('qtdeEdificacoes', { required: isConstrucaoEnabled })}
                     className={inputClass('qtdeEdificacoes', 'text-center font-bold tabular-nums')}
                   />
+                  {renderFieldError('qtdeEdificacoes', 'Informe as edificações')}
                 </div>
                 <div>
                   <label htmlFor="totalAreaEdificada" className={labelClass}>
-                    Total Edificada (m²) {isConstrucaoEnabled && <span className="text-red-600">*</span>}
+                    Total Edificada (m²) {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
                   </label>
                   <input
                     id="totalAreaEdificada"
                     type="number"
                     step="0.01"
                     disabled={!isConstrucaoEnabled}
+                    {...fieldAriaProps('totalAreaEdificada')}
                     {...register('totalAreaEdificada', {
                       required: isConstrucaoEnabled,
                       onBlur: (e) => handleDecimalFormat(e, 'totalAreaEdificada'),
                     })}
                     className={inputClass('totalAreaEdificada', 'text-right font-bold tabular-nums')}
                   />
+                  {renderFieldError('totalAreaEdificada', 'Informe o total edificado')}
                 </div>
-              </div>
+                </div>
+              </fieldset>
 
-              {/* Construção Cartões Opções - Bloco 1 */}
-              <div className="p-3 bg-slate-50/50 border border-slate-200 rounded-xl">
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+              {/* Construção - Bloco 1 (Tipologia e Ocupação) */}
+              <fieldset className="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
+                <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
+                  Uso, Ocupação e Tipologia Construtiva
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 mt-2">
                   {renderOptionsBox('piscina', 'Piscina', ['0 Sem', '1 C/ Uma', '2 +/Uma'])}
                   {renderOptionsBox('catOcupacao', 'Categoria Ocupação', ['1 Particular', '2 Municipal', '3 Estadual', '4 Federal', '5 Fundação', '6 Paraestadual'])}
                   {renderOptionsBox('regimeOcupacao', 'Regime Ocupação', ['1 Própria', '2 Alugada', '3 Cedida', '4 Fechada', '5 Invadida', '6 Vaga'])}
@@ -1627,11 +1690,14 @@ export default function CensoForm() {
                   {renderOptionsBox('outros', 'Outros', ['16 Galpão', '17 Telheiro', '18 Indústria', '19 Especial'])}
                   {renderOptionsBox('estadoConservacao', 'Conservação', ['1 Nova', '2 Boa', '3 Regular', '4 Má'])}
                 </div>
-              </div>
+              </fieldset>
 
-              {/* Construção Cartões Opções - Bloco 2 (Acabamentos) */}
-              <div className="p-3 bg-slate-50/50 border border-slate-200 rounded-xl">
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+              {/* Construção - Bloco 2 (Acabamentos e Instalações) */}
+              <fieldset className="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
+                <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
+                  Acabamentos, Estrutura e Instalações
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 mt-2">
                   {renderOptionsBox('revExterno', 'Revest. Externo', ['1 Sem', '2 Reboco', '3 Massa Fina', '4 Cerâm.Pedra', '5 Esp. Mármore'])}
                   {renderOptionsBox('revInterno', 'Revest. Interno', ['1 Sem', '2 Reboco', '3 Massa Fina', '4 Cerâm.Pedra', '5 Esp. Mármore'])}
                   {renderOptionsBox('pintExterna', 'Pintura Externa', ['1 Sem', '2 Caiação', '3 Látex', '4 Lát.M.Corrida', '5 Especial'])}
@@ -1645,7 +1711,7 @@ export default function CensoForm() {
                   {renderOptionsBox('esquadria', 'Esquadria', ['1 Mad.Padrão', '2 Mad. Espec.', '3 Ferro', '4 Alumínio', '5 Especial'])}
                   {renderOptionsBox('elevador', 'Elevador', ['1 Sem', '2 Com Um', '3 Com Dois', '4 Mais de 2'])}
                 </div>
-              </div>
+              </fieldset>
             </div>
 
             {/* TAB: OBSERVAÇÕES */}
@@ -1653,7 +1719,7 @@ export default function CensoForm() {
               id="panel-observacoes"
               role="tabpanel"
               aria-labelledby="tab-observacoes"
-              className={activeTab === 'observacoes' ? 'animate-fade-in' : 'hidden'}
+              className={activeTab === 'observacoes' ? 'animate-fade-up' : 'hidden'}
             >
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 border border-slate-200 rounded-xl p-4 bg-white">
                 <div className="md:col-span-2">
@@ -1663,7 +1729,7 @@ export default function CensoForm() {
                   <textarea
                     id="observacoes"
                     {...register('observacoes')}
-                    className="w-full min-h-[100px] bg-white hover:bg-slate-50/70 focus:bg-white transition-colors p-3 text-sm border border-slate-300 rounded-lg resize-y font-medium text-slate-900 placeholder:text-slate-500 focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20"
+                    className="w-full min-h-[100px] bg-white hover:bg-slate-50/70 focus:bg-white transition-colors p-3 text-base sm:text-sm border border-slate-300 rounded-lg resize-y font-medium text-slate-900 placeholder:text-slate-500 focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20"
                     placeholder="Anotações adicionais do responsável pelo preenchimento..."
                   />
                 </div>
@@ -1684,8 +1750,207 @@ export default function CensoForm() {
               </div>
             </div>
           </div>
+
+          {/* Barra de Ações Inferior Fixa (com safe-area mobile e sem colisão com cabeçalho/sub-navegação) */}
+          <div
+            data-print-hide="true"
+            className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 bg-white/95 backdrop-blur-sm px-4 py-3 rounded-2xl shadow-lg border border-slate-200/90 ring-1 ring-slate-900/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            {/* Status do Autosave à esquerda */}
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 text-xs font-semibold text-slate-600"
+            >
+              {isAutosaving ? (
+                <>
+                  <Loader2 size={14} className="animate-spin text-amber-600" aria-hidden="true" />
+                  <span className="text-amber-800 font-bold">Salvando rascunho...</span>
+                </>
+              ) : lastAutosaveTime ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true" />
+                  <span className="text-slate-700 tabular-nums">
+                    Rascunho salvo às <strong className="text-slate-900">{lastAutosaveTime}</strong>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-slate-400" aria-hidden="true" />
+                  <span className="text-slate-600">Autosave ativo</span>
+                </>
+              )}
+            </div>
+
+            {/* Ações organizadas: secundárias → destrutiva → primária ancorada à direita */}
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              <button
+                type="button"
+                onClick={handleReplicate}
+                disabled={isSaving}
+                className={`min-h-[44px] sm:min-h-[38px] bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                  isSaving ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                }`}
+                title="Replicar dados preenchidos"
+              >
+                <Copy size={14} aria-hidden="true" />
+                <span>Replicar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClear}
+                className="min-h-[44px] sm:min-h-[38px] bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer"
+                title="Limpar todos os campos"
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+                <span>Limpar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDeleteCurrent}
+                disabled={isSaving}
+                className={`min-h-[44px] sm:min-h-[38px] bg-white hover:bg-rose-50 border border-rose-300 text-rose-700 px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                  isSaving ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                }`}
+                title="Excluir aba atual"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>Excluir</span>
+              </button>
+
+              <div className="h-6 w-px bg-slate-200 mx-0.5 hidden sm:block" aria-hidden="true" />
+
+              {multiDocs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSaveCurrent}
+                  disabled={!isValid || isSaving}
+                  className={`min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                    !isValid || isSaving
+                      ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
+                      : 'bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 cursor-pointer'
+                  }`}
+                  title="Salvar apenas a aba atual no banco de dados"
+                >
+                  {isSaving ? (
+                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Save size={14} aria-hidden="true" />
+                  )}
+                  <span>Salvar aba atual</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSaveAll}
+                disabled={!isValid || isSaving}
+                className={`min-h-[44px] sm:min-h-[38px] px-5 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                  !isValid || isSaving
+                    ? 'bg-slate-300 text-slate-600 cursor-not-allowed'
+                    : 'bg-brand-dark hover:bg-brand-darker text-white shadow-xs cursor-pointer'
+                }`}
+                title={
+                  multiDocs.length > 0
+                    ? 'Salvar TODAS as guias no banco de dados'
+                    : 'Salvar no banco de dados'
+                }
+              >
+                {isSaving ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save size={14} aria-hidden="true" />
+                )}
+                <span>{multiDocs.length > 0 ? 'Salvar todos' : 'Salvar'}</span>
+              </button>
+            </div>
+          </div>
         </form>
       </div>
+
+      {/* Modal acessível para Replicar Ficha */}
+      <Modal
+        open={replicateModalOpen}
+        onClose={() => setReplicateModalOpen(false)}
+        title="Replicar Ficha Cadastral"
+        subtitle="Cria cópias incrementando automaticamente o número da Economia."
+        maxWidthClass="max-w-sm"
+        onSubmit={handleConfirmReplicate}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setReplicateModalOpen(false)}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+            >
+              <Copy size={14} aria-hidden="true" />
+              <span>Criar Cópias</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {replicateError && (
+            <div
+              role="alert"
+              className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold"
+            >
+              {replicateError}
+            </div>
+          )}
+          <div>
+            <label
+              htmlFor="cim-replicate-qty"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Quantidade de cópias (1 a 50) *
+            </label>
+            <input
+              id="cim-replicate-qty"
+              type="number"
+              min={1}
+              max={50}
+              required
+              value={replicateQty}
+              onChange={(e) => {
+                setReplicateQty(e.target.value);
+                setReplicateError('');
+              }}
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-mono font-bold tabular-nums"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmAction === 'deleteCurrent'}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={executeDeleteCurrent}
+        busy={isSaving}
+        title="Excluir ficha atual"
+        confirmLabel="Excluir ficha"
+        description={
+          'Tem certeza que deseja excluir esta guia atual?\n\nSe a ficha já estiver salva no banco de dados, ela será removida permanentemente.'
+        }
+      />
+
+      <ConfirmDialog
+        open={confirmAction === 'clearForm'}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={executeClearForm}
+        title="Limpar campos do formulário"
+        confirmLabel="Limpar campos"
+        tone="primary"
+        description="Tem certeza de que deseja limpar todos os campos preenchidos nesta ficha e descartar o rascunho local?"
+      />
     </div>
   );
 }

@@ -241,6 +241,10 @@ export const localBackend: PortalBackend = {
         });
     },
 
+    async countByDepartment(departmentId: DepartmentId) {
+      return ensureActivities().filter((a) => a.departmentId === departmentId).length;
+    },
+
     async create(input: ActivityInput, actorUid: string) {
       const all = ensureActivities();
       const now = new Date().toISOString();
@@ -253,6 +257,21 @@ export const localBackend: PortalBackend = {
       };
       writeJson(KEYS.activities, [record, ...all]);
       return record;
+    },
+
+    async createBatch(inputs: ActivityInput[], actorUid: string) {
+      if (inputs.length === 0) return [];
+      const all = ensureActivities();
+      const now = new Date().toISOString();
+      const created: ActivityRecord[] = inputs.map((input) => ({
+        ...input,
+        id: generateId('act'),
+        createdAt: now,
+        updatedAt: now,
+        createdBy: actorUid,
+      }));
+      writeJson(KEYS.activities, [...created, ...all]);
+      return created;
     },
 
     async update(id: string, patch: Partial<ActivityInput>) {

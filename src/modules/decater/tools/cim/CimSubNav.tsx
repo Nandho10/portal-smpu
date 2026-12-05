@@ -1,7 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ClipboardList, FileEdit, ShieldCheck } from 'lucide-react';
-import { useAuth } from '../../../../core/auth/AuthContext';
+import { BarChart3, ClipboardList, FileEdit } from 'lucide-react';
 
 export const CIM_BASE_PATH = '/decater/ferramentas/cim';
 
@@ -18,7 +17,6 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
   activeDocIndex,
   onTabClick,
 }) => {
-  const { user } = useAuth();
   const location = useLocation();
   const currentPath = location.pathname;
   const currentSearch = location.search;
@@ -27,50 +25,23 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
   const isDashboardPage = currentPath === `${CIM_BASE_PATH}/dashboard`;
   const isFormPage = currentPath === `${CIM_BASE_PATH}/form`;
 
+  const hasMultiDocs = isFormPage && Boolean(multiInscriptions && multiInscriptions.length > 0);
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden mb-5">
-      {/* Barra de identificação do submódulo CIM (integrado à sessão do Portal) */}
-      <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
-            <ClipboardList size={20} aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                CIM — Censo Imobiliário Municipal
-              </h2>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
-                <ShieldCheck size={12} aria-hidden="true" />
-                <span>Conectado como {user?.nome}</span>
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Módulo nativo integrado ao DECATER · Fichas de Atualização Cadastral (FAC) e Painel
-              Gerencial.
-            </p>
-          </div>
-        </div>
-
-        <Link
-          to="/decater/ferramentas"
-          className="inline-flex items-center gap-1.5 self-start sm:self-center min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors shrink-0"
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          <span>Todas as Ferramentas</span>
-        </Link>
-      </div>
-
-      {/* Abas internas do CIM */}
-      <nav aria-label="Navegação interna do CIM" className="px-4 sm:px-5 pt-2 bg-white">
-        <div className="flex flex-wrap items-center gap-1 -mb-px">
+    <div className="mb-4 space-y-2.5">
+      {/* Navegação interna compacta do CIM */}
+      <nav
+        aria-label="Navegação interna do CIM"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200"
+      >
+        <div className="flex items-center gap-1 overflow-x-auto -mb-px">
           <Link
             to={CIM_BASE_PATH}
             aria-current={isListPage ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs font-bold border border-b-transparent rounded-t-lg transition-colors ${
+            className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
               isListPage
-                ? 'bg-white text-brand-dark border-slate-200 border-t-2 border-t-brand-primary shadow-xs'
-                : 'bg-slate-100/80 text-slate-700 border-slate-200 hover:bg-slate-200/70'
+                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
+                : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
             }`}
           >
             <ClipboardList size={14} aria-hidden="true" />
@@ -80,46 +51,65 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
           <Link
             to={`${CIM_BASE_PATH}/dashboard`}
             aria-current={isDashboardPage ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs font-bold border border-b-transparent rounded-t-lg transition-colors ${
+            className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
               isDashboardPage
-                ? 'bg-white text-brand-dark border-slate-200 border-t-2 border-t-brand-primary shadow-xs'
-                : 'bg-slate-100/80 text-slate-700 border-slate-200 hover:bg-slate-200/70'
+                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
+                : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
             }`}
           >
             <BarChart3 size={14} aria-hidden="true" />
             <span>Dashboard CIM</span>
           </Link>
 
-          {isFormPage &&
-            (multiInscriptions && multiInscriptions.length > 0 ? (
-              multiInscriptions.map((insc, idx) => (
-                <button
-                  key={`${insc}-${idx}`}
-                  type="button"
-                  aria-pressed={activeDocIndex === idx}
-                  onClick={() => onTabClick?.(idx)}
-                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs font-bold font-mono border border-b-transparent rounded-t-lg transition-colors cursor-pointer ${
-                    activeDocIndex === idx
-                      ? 'bg-white text-brand-dark border-slate-200 border-t-2 border-t-brand-primary shadow-xs'
-                      : 'bg-slate-100/80 text-slate-700 border-slate-200 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <FileEdit size={13} aria-hidden="true" />
-                  <span>{insc}</span>
-                </button>
-              ))
-            ) : (
-              <Link
-                to={`${CIM_BASE_PATH}/form${currentSearch}`}
-                aria-current="page"
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs font-bold font-mono border border-slate-200 border-b-transparent border-t-2 border-t-brand-primary bg-white text-brand-dark rounded-t-lg shadow-xs"
-              >
-                <FileEdit size={13} aria-hidden="true" />
-                <span>{formInscription || 'Nova Ficha (FAC)'}</span>
-              </Link>
-            ))}
+          {isFormPage && !hasMultiDocs && (
+            <Link
+              to={`${CIM_BASE_PATH}/form${currentSearch}`}
+              aria-current="page"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold font-mono border-b-2 border-brand-primary text-brand-dark bg-blue-50/40 whitespace-nowrap"
+            >
+              <FileEdit size={13} aria-hidden="true" />
+              <span>{formInscription || 'Nova Ficha (FAC)'}</span>
+            </Link>
+          )}
         </div>
+
+        {hasMultiDocs && multiInscriptions && (
+          <span className="text-[11px] font-bold text-slate-600 pb-2 tabular-nums shrink-0">
+            Lote em edição: <strong className="text-brand-dark">{multiInscriptions.length}</strong>{' '}
+            fichas
+          </span>
+        )}
       </nav>
+
+      {/* Trilho horizontal rolável para múltiplas fichas (suporta até 50 cópias sem explodir a altura) */}
+      {hasMultiDocs && multiInscriptions && (
+        <div
+          role="region"
+          aria-label="Fichas abertas em lote"
+          data-print-hide="true"
+          className="flex items-center gap-1.5 overflow-x-auto pb-1.5 scroll-px-2"
+        >
+          {multiInscriptions.map((insc, idx) => {
+            const isActive = activeDocIndex === idx;
+            return (
+              <button
+                key={`${insc}-${idx}`}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => onTabClick?.(idx)}
+                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-bold font-mono border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-brand-dark text-white border-brand-dark shadow-2xs'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+                }`}
+              >
+                <FileEdit size={12} aria-hidden="true" />
+                <span>{insc}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

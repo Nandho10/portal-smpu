@@ -13,6 +13,7 @@ import { useAuth } from '../../core/auth/AuthContext';
 import { canManageUsers } from '../../core/auth/rbac';
 import type { ToolDefinition } from '../../core/types';
 import { ToolIcon } from './ToolIcon';
+import { isSafeToolTarget } from '../utils/safeUrl';
 
 interface EmbeddedToolViewProps {
   tool: ToolDefinition;
@@ -30,7 +31,9 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const hasUrl = Boolean(tool.routeOrUrl?.trim());
+  const rawUrl = tool.routeOrUrl?.trim() || '';
+  const hasUrl = Boolean(rawUrl) && isSafeToolTarget(rawUrl, false);
+  const hasInvalidUrl = Boolean(rawUrl) && !hasUrl;
 
   return (
     <section
@@ -68,7 +71,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
           {!expanded && (
             <Link
               to={backPath}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
             >
               <ArrowLeft size={14} aria-hidden="true" />
               <span>Ferramentas</span>
@@ -80,7 +83,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
               <button
                 type="button"
                 onClick={() => setReloadKey((k) => k + 1)}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
                 title="Recarregar ferramenta"
               >
                 <RefreshCw size={14} aria-hidden="true" />
@@ -90,7 +93,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
               <button
                 type="button"
                 onClick={() => setExpanded((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
               >
                 {expanded ? (
                   <>
@@ -109,7 +112,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
                 href={tool.routeOrUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
               >
                 <span>Abrir em Nova Aba</span>
                 <ExternalLink size={14} aria-hidden="true" />
@@ -120,7 +123,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
           {userIsAdmin && (
             <Link
               to="/admin?tab=tools"
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-semibold transition-colors"
             >
               <Settings2 size={14} aria-hidden="true" />
               <span>Configurar URL</span>
@@ -138,7 +141,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
         >
           <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-600">
             <span className="font-mono truncate">{tool.routeOrUrl}</span>
-            <span className="shrink-0">
+            <span className="hidden sm:inline shrink-0">
               Se o sistema externo bloquear exibição em quadro, utilize <strong>Abrir em Nova Aba</strong>.
             </span>
           </div>
@@ -146,16 +149,23 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
             key={reloadKey}
             src={tool.routeOrUrl}
             title={tool.name}
-            className={expanded ? 'w-full flex-1 border-0' : 'w-full h-[74vh] min-h-[540px] border-0'}
+            className={
+              expanded
+                ? 'w-full flex-1 border-0'
+                : 'w-full h-[65dvh] sm:h-[74vh] min-h-[420px] sm:min-h-[540px] border-0'
+            }
             sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-modals"
           />
         </div>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-10 text-center">
-          <h3 className="text-base font-bold text-slate-900">URL da ferramenta não configurada</h3>
+          <h3 className="text-base font-bold text-slate-900">
+            {hasInvalidUrl ? 'URL da ferramenta inválida' : 'URL da ferramenta não configurada'}
+          </h3>
           <p className="text-sm text-slate-600 mt-2 max-w-lg mx-auto">
-            Defina a URL de implantação desta ferramenta no Painel Administrativo ou na variável de
-            ambiente correspondente para habilitá-la aqui.
+            {hasInvalidUrl
+              ? 'Apenas endereços iniciados com https:// ou http:// são permitidos por segurança.'
+              : 'Defina a URL de implantação desta ferramenta no Painel Administrativo ou na variável de ambiente correspondente para habilitá-la aqui.'}
           </p>
           {userIsAdmin && (
             <Link

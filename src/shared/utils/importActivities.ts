@@ -1,4 +1,20 @@
-import type { ActivityInput, ActivityStatus, DepartmentId } from '../../core/types';
+import type {
+  ActivityInput,
+  ActivityStatus,
+  DepartmentId,
+  ExtraColumnDefinition,
+} from '../../core/types';
+
+const MAX_IMPORT_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_IMPORT_ROWS = 5000;
+
+function isValidIsoDate(year: number, month: number, day: number): boolean {
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
 
 export interface ParsedImportResult {
   rows: ActivityInput[];
@@ -43,15 +59,24 @@ function parseDateToIso(value: unknown): string {
   if (!str) return today;
 
   // YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    return isValidIsoDate(y, m, d) ? str : today;
+  }
 
   // DD/MM/YYYY ou DD-MM-YYYY
   const brMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
   if (brMatch) {
-    const day = brMatch[1].padStart(2, '0');
-    const month = brMatch[2].padStart(2, '0');
-    const year = brMatch[3].length === 2 ? `20${brMatch[3]}` : brMatch[3];
-    return `${year}-${month}-${day}`;
+    const dayNum = Number(brMatch[1]);
+    const monthNum = Number(brMatch[2]);
+    const yearNum = Number(brMatch[3].length === 2 ? `20${brMatch[3]}` : brMatch[3]);
+    if (isValidIsoDate(yearNum, monthNum, dayNum)) {
+      return `${String(yearNum).padStart(4, '0')}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    }
+    return today;
   }
 
   return today;
@@ -82,8 +107,13 @@ function mapColumnKey(header: string): string | null {
 export async function parseActivitiesFile(
   file: File,
   departmentId: DepartmentId,
-  fallbackUser: { uid: string; nome: string }
+  fallbackUser: { uid: string; nome: string },
+  extraColumns: ExtraColumnDefinition[] = []
 ): Promise<ParsedImportResult> {
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    throw new Error('O arquivo excede o limite de 15 MB. Divida a planilha em partes menores.');
+  }
+
   const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
@@ -98,21 +128,36 @@ export async function parseActivitiesFile(
     throw new Error('A planilha está vazia.');
   }
 
+  const extraByNormHeader = new Map<string, string>();
+  extraColumns.forEach((col) => {
+    extraByNormHeader.set(normalizeHeader(col.label), col.key);
+    extraByNormHeader.set(normalizeHeader(col.key), col.key);
+  });
+
   // Encontra a primeira linha (até a 10ª) que contenha pelo menos 2 cabeçalhos reconhecidos
   let headerRowIndex = -1;
   let columnMap: Record<number, string> = {};
+  let extraColumnMap: Record<number, string> = {};
 
   for (let r = 0; r < Math.min(matrix.length, 10); r++) {
     const row = matrix[r];
     if (!Array.isArray(row)) continue;
     const candidate: Record<number, string> = {};
+    const extraCandidate: Record<number, string> = {};
     row.forEach((cell, colIdx) => {
-      const mapped = mapColumnKey(String(cell ?? ''));
-      if (mapped) candidate[colIdx] = mapped;
+      const cellStr = String(cell ?? '');
+      const mapped = mapColumnKey(cellStr);
+      if (mapped) {
+        candidate[colIdx] = mapped;
+      } else {
+        const extraKey = extraByNormHeader.get(normalizeHeader(cellStr));
+        if (extraKey) extraCandidate[colIdx] = extraKey;
+      }
     });
     if (Object.keys(candidate).length >= 2) {
       headerRowIndex = r;
       columnMap = candidate;
+      extraColumnMap = extraCandidate;
       break;
     }
   }
@@ -135,6 +180,12 @@ export async function parseActivitiesFile(
       extracted[field] = rawRow[Number(colIdxStr)];
     });
 
+    const customFields: Record<string, string> = {};
+    Object.entries(extraColumnMap).forEach(([colIdxStr, extraKey]) => {
+      const val = String(rawRow[Number(colIdxStr)] ?? '').trim();
+      if (val) customFields[extraKey] = val;
+    });
+
     const atividade = String(extracted.atividade ?? '').trim();
     const numero = String(extracted.numero ?? '').trim();
     const inscricao = String(extracted.inscricao ?? '').trim();
@@ -152,6 +203,12 @@ export async function parseActivitiesFile(
 
     const funcionarioNome = String(extracted.funcionarioNome ?? '').trim() || fallbackUser.nome;
 
+    if (rows.length >= MAX_IMPORT_ROWS) {
+      throw new Error(
+        `A planilha ultrapassa o limite de ${MAX_IMPORT_ROWS.toLocaleString('pt-BR')} registros por importação. Divida o arquivo em lotes menores.`
+      );
+    }
+
     rows.push({
       departmentId,
       data: parseDateToIso(extracted.data),
@@ -164,7 +221,7 @@ export async function parseActivitiesFile(
       status: extracted.status ? parseStatus(String(extracted.status)) : 'concluida',
       descricao,
       observacoes: String(extracted.observacoes ?? '').trim(),
-      customFields: {},
+      customFields,
     });
   }
 

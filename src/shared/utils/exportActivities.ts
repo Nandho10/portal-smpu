@@ -11,6 +11,19 @@ function formatDateBr(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+/**
+ * Neutraliza injeção de fórmulas em planilhas (Excel/LibreOffice) quando o texto
+ * inicia com =, +, -, @, TAB ou CR, preservando números negativos puros apenas se necessário.
+ */
+export function sanitizeSpreadsheetCell(value: string): string {
+  const str = String(value ?? '');
+  if (!str) return '';
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
 function buildExportRows(
   records: ActivityRecord[],
   extraColumns: ExtraColumnDefinition[]
@@ -18,18 +31,18 @@ function buildExportRows(
   return records.map((row) => {
     const base: Record<string, string> = {
       DATA: formatDateBr(row.data),
-      ATIVIDADE: row.atividade,
-      ORIGEM: row.origem,
-      NÚMERO: row.numero,
-      INSCRIÇÃO: row.inscricao,
-      FUNCIONÁRIO: row.funcionarioNome,
+      ATIVIDADE: sanitizeSpreadsheetCell(row.atividade),
+      ORIGEM: sanitizeSpreadsheetCell(row.origem),
+      NÚMERO: sanitizeSpreadsheetCell(row.numero),
+      INSCRIÇÃO: sanitizeSpreadsheetCell(row.inscricao),
+      FUNCIONÁRIO: sanitizeSpreadsheetCell(row.funcionarioNome),
       STATUS: ACTIVITY_STATUS_META[row.status]?.label || row.status,
-      DESCRIÇÃO: row.descricao,
-      OBSERVAÇÕES: row.observacoes,
+      DESCRIÇÃO: sanitizeSpreadsheetCell(row.descricao),
+      OBSERVAÇÕES: sanitizeSpreadsheetCell(row.observacoes),
     };
 
     extraColumns.forEach((col) => {
-      base[col.label.toUpperCase()] = row.customFields?.[col.key] || '';
+      base[col.label.toUpperCase()] = sanitizeSpreadsheetCell(row.customFields?.[col.key] || '');
     });
 
     return base;
@@ -37,7 +50,7 @@ function buildExportRows(
 }
 
 function escapeCsvCell(value: string): string {
-  const safe = (value ?? '').replace(/\r?\n/g, ' ');
+  const safe = sanitizeSpreadsheetCell(value).replace(/\r?\n/g, ' ');
   if (safe.includes(';') || safe.includes('"')) {
     return `"${safe.replace(/"/g, '""')}"`;
   }

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
   Building2,
   Check,
   Globe2,
@@ -8,6 +9,7 @@ import {
   Pencil,
   Plus,
   Power,
+  RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -30,7 +32,9 @@ import {
   type UserProfile,
   type UserRole,
 } from '../../core/types';
+import { Modal } from '../../shared/components/Modal';
 import { ToolIcon } from '../../shared/components/ToolIcon';
+import { isSafeToolTarget } from '../../shared/utils/safeUrl';
 
 type AdminTab = 'users' | 'tools';
 
@@ -97,11 +101,13 @@ export const AdminPage: React.FC = () => {
   // Estado de Usuários
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
+  const [usersLoadError, setUsersLoadError] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState<'all' | DepartmentId>('all');
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [userForm, setUserForm] = useState<UserFormState>(EMPTY_USER_FORM);
   const [savingUser, setSavingUser] = useState(false);
+  const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
 
   // Estado de Ferramentas
@@ -111,13 +117,25 @@ export const AdminPage: React.FC = () => {
   const [confirmDeleteToolId, setConfirmDeleteToolId] = useState<string | null>(null);
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = (type: 'success' | 'error', text: string) => {
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
       setFeedback((curr) => (curr?.text === text ? null : curr));
-    }, 4000);
-  };
+    }, 4500);
+  }, []);
 
   useEffect(() => {
     const param = searchParams.get('tab');
@@ -132,15 +150,18 @@ export const AdminPage: React.FC = () => {
 
   const loadUsers = useCallback(async () => {
     setLoadingUsers(true);
+    setUsersLoadError('');
     try {
       const list = await portalBackend.users.list();
       setUsers(list);
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Erro ao listar usuários.');
+      const msg = err instanceof Error ? err.message : 'Erro ao listar usuários.';
+      setUsersLoadError(msg);
+      showToast('error', msg);
     } finally {
       setLoadingUsers(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     loadUsers();
@@ -256,10 +277,12 @@ export const AdminPage: React.FC = () => {
   };
 
   const handleToggleActive = async (target: UserProfile) => {
+    if (busyUserUid) return;
     if (target.uid === currentUser?.uid) {
       showToast('error', 'Não é possível desativar sua própria conta de administrador.');
       return;
     }
+    setBusyUserUid(target.uid);
     try {
       const updated = await portalBackend.users.update(target.uid, { active: !target.active });
       setUsers((prev) => prev.map((u) => (u.uid === updated.uid ? updated : u)));
@@ -269,14 +292,18 @@ export const AdminPage: React.FC = () => {
       );
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao alterar status.');
+    } finally {
+      setBusyUserUid(null);
     }
   };
 
   const handleDeleteUser = async (uid: string) => {
+    if (busyUserUid) return;
     if (uid === currentUser?.uid) {
       showToast('error', 'Não é possível excluir a conta em uso.');
       return;
     }
+    setBusyUserUid(uid);
     try {
       await portalBackend.users.remove(uid);
       setUsers((prev) => prev.filter((u) => u.uid !== uid));
@@ -284,6 +311,8 @@ export const AdminPage: React.FC = () => {
       showToast('success', 'Usuário removido do portal.');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao remover usuário.');
+    } finally {
+      setBusyUserUid(null);
     }
   };
 
@@ -324,6 +353,17 @@ export const AdminPage: React.FC = () => {
       return;
     }
 
+    const allowRelative = toolForm.integrationMode === 'internal';
+    if (toolForm.routeOrUrl.trim() && !isSafeToolTarget(toolForm.routeOrUrl, allowRelative)) {
+      showToast(
+        'error',
+        allowRelative
+          ? 'Informe uma rota iniciada com "/" ou uma URL válida com https:// ou http://.'
+          : 'Por segurança, informe uma URL iniciada com https:// ou http://.'
+      );
+      return;
+    }
+
     setSavingTool(true);
     try {
       const id = toolForm.id || `${toolForm.departmentId}-${cleanSlug}`;
@@ -347,6 +387,24 @@ export const AdminPage: React.FC = () => {
       showToast('error', err instanceof Error ? err.message : 'Erro ao salvar ferramenta.');
     } finally {
       setSavingTool(false);
+    }
+  };
+
+  const handleAdminTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, current: AdminTab) => {
+    const order: AdminTab[] = ['users', 'tools'];
+    const idx = order.indexOf(current);
+    let nextTab: AdminTab | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      nextTab = order[(idx + (e.key === 'ArrowRight' ? 1 : -1) + order.length) % order.length];
+    } else if (e.key === 'Home') {
+      nextTab = order[0];
+    } else if (e.key === 'End') {
+      nextTab = order[order.length - 1];
+    }
+    if (nextTab) {
+      e.preventDefault();
+      switchTab(nextTab);
+      requestAnimationFrame(() => document.getElementById(`admin-tab-${nextTab}`)?.focus());
     }
   };
 
@@ -379,14 +437,24 @@ export const AdminPage: React.FC = () => {
       </div>
 
       {/* Abas */}
-      <div className="bg-white border-b border-slate-200 sticky top-[74px] z-30">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 pt-2 -mb-px">
+      <div className="bg-white border-b border-slate-200 sticky top-[var(--portal-header-h)] z-30">
+        <div
+          role="tablist"
+          aria-label="Seções do painel administrativo"
+          className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 pt-2 -mb-px"
+        >
           <button
             type="button"
+            role="tab"
+            id="admin-tab-users"
+            tabIndex={activeTab === 'users' ? 0 : -1}
+            aria-selected={activeTab === 'users'}
+            aria-controls="admin-panel-users"
             onClick={() => switchTab('users')}
+            onKeyDown={(e) => handleAdminTabKeyDown(e, 'users')}
             className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
               activeTab === 'users'
-                ? 'border-brand-primary text-brand-dark bg-blue-50/40 rounded-t-lg'
+                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -399,10 +467,16 @@ export const AdminPage: React.FC = () => {
 
           <button
             type="button"
+            role="tab"
+            id="admin-tab-tools"
+            tabIndex={activeTab === 'tools' ? 0 : -1}
+            aria-selected={activeTab === 'tools'}
+            aria-controls="admin-panel-tools"
             onClick={() => switchTab('tools')}
+            onKeyDown={(e) => handleAdminTabKeyDown(e, 'tools')}
             className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
               activeTab === 'tools'
-                ? 'border-brand-primary text-brand-dark bg-blue-50/40 rounded-t-lg'
+                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
                 : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -415,10 +489,10 @@ export const AdminPage: React.FC = () => {
         </div>
       </div>
 
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main id="main-content" tabIndex={-1} className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6 outline-none">
         {feedback && (
           <div
-            role="status"
+            role={feedback.type === 'error' ? 'alert' : 'status'}
             aria-live="polite"
             className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
               feedback.type === 'success'
@@ -431,72 +505,69 @@ export const AdminPage: React.FC = () => {
               type="button"
               onClick={() => setFeedback(null)}
               aria-label="Fechar mensagem"
-              className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
             >
-              <X size={14} />
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         )}
 
         {/* ==================== ABA 1: USUÁRIOS E PERMISSÕES ==================== */}
         {activeTab === 'users' && (
-          <div className="space-y-5 animate-fade-up">
-            {/* Resumo */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3.5 shadow-xs">
-                <div className="w-11 h-11 rounded-xl bg-blue-50 text-brand-dark flex items-center justify-center shrink-0">
-                  <Users size={20} aria-hidden="true" />
+          <div
+            id="admin-panel-users"
+            role="tabpanel"
+            aria-labelledby="admin-tab-users"
+            className="space-y-5 animate-fade-up"
+          >
+            {/* Faixa de Resumo Compacta */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-blue-50 text-brand-dark flex items-center justify-center shrink-0">
+                    <Users size={16} aria-hidden="true" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-700 truncate">Servidores</p>
                 </div>
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Servidores Cadastrados
-                  </p>
-                  <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                    {userStats.total}
-                  </p>
-                </div>
+                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+                  {userStats.total}
+                </p>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3.5 shadow-xs">
-                <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                  <ShieldCheck size={20} aria-hidden="true" />
+              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <ShieldCheck size={16} aria-hidden="true" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-700 truncate">Contas Ativas</p>
                 </div>
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Contas Ativas
-                  </p>
-                  <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                    {userStats.ativos}
-                  </p>
-                </div>
+                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+                  {userStats.ativos}
+                </p>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3.5 shadow-xs">
-                <div className="w-11 h-11 rounded-xl bg-indigo-50 text-brand-primary flex items-center justify-center shrink-0">
-                  <Building2 size={20} aria-hidden="true" />
+              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-50 text-brand-primary flex items-center justify-center shrink-0">
+                    <Building2 size={16} aria-hidden="true" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-700 truncate">DECATER</p>
                 </div>
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Acesso ao DECATER
-                  </p>
-                  <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                    {userStats.decater}
-                  </p>
-                </div>
+                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+                  {userStats.decater}
+                </p>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3.5 shadow-xs">
-                <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
-                  <Globe2 size={20} aria-hidden="true" />
+              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+                    <Globe2 size={16} aria-hidden="true" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-700 truncate">DEGEO</p>
                 </div>
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Acesso ao DEGEO
-                  </p>
-                  <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
-                    {userStats.degeo}
-                  </p>
-                </div>
+                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+                  {userStats.degeo}
+                </p>
               </div>
             </div>
 
@@ -519,7 +590,7 @@ export const AdminPage: React.FC = () => {
                       value={userSearch}
                       onChange={(e) => setUserSearch(e.target.value)}
                       placeholder="Buscar por nome, e-mail, matrícula..."
-                      className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium"
+                      className="w-full min-h-[44px] sm:min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-300 text-base sm:text-xs font-medium"
                     />
                   </div>
 
@@ -527,7 +598,7 @@ export const AdminPage: React.FC = () => {
                     aria-label="Filtrar por departamento"
                     value={deptFilter}
                     onChange={(e) => setDeptFilter(e.target.value as 'all' | DepartmentId)}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
                   >
                     <option value="all">Todos os departamentos</option>
                     <option value="decater">Alocados no DECATER</option>
@@ -538,7 +609,7 @@ export const AdminPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={openCreateUser}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                 >
                   <UserPlus size={15} aria-hidden="true" />
                   <span>Cadastrar Servidor</span>
@@ -546,12 +617,198 @@ export const AdminPage: React.FC = () => {
               </div>
 
               {loadingUsers ? (
-                <div className="py-16 flex flex-col items-center gap-2 text-slate-600">
-                  <Loader2 size={24} className="animate-spin text-brand-dark" />
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="py-16 flex flex-col items-center gap-2 text-slate-600"
+                >
+                  <Loader2 size={24} className="animate-spin text-brand-dark" aria-hidden="true" />
                   <span className="text-xs font-medium">Carregando usuários...</span>
                 </div>
+              ) : usersLoadError ? (
+                <div
+                  role="alert"
+                  className="py-16 px-6 text-center flex flex-col items-center gap-2.5"
+                >
+                  <AlertCircle size={32} className="text-rose-600" aria-hidden="true" />
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Erro ao carregar lista de servidores
+                  </h3>
+                  <p className="text-xs text-slate-600 max-w-md">{usersLoadError}</p>
+                  <button
+                    type="button"
+                    onClick={loadUsers}
+                    className="mt-2 inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    <span>Tentar novamente</span>
+                  </button>
+                </div>
+              ) : filteredUsers.length === 0 ? (
+                <div className="py-14 px-6 text-center">
+                  <Users size={32} className="mx-auto text-slate-300" aria-hidden="true" />
+                  <h3 className="mt-3 text-sm font-bold text-slate-800">
+                    Nenhum servidor encontrado
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {userSearch || deptFilter !== 'all'
+                      ? 'Nenhum registro corresponde aos filtros aplicados.'
+                      : 'Cadastre o primeiro servidor clicando em "Cadastrar Servidor".'}
+                  </p>
+                  {(userSearch || deptFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserSearch('');
+                        setDeptFilter('all');
+                      }}
+                      className="mt-4 inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      <X size={14} aria-hidden="true" />
+                      <span>Limpar filtros</span>
+                    </button>
+                  )}
+                </div>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                  {/* Visualização Mobile em Cartões Empilhados (< md) */}
+                  <ul className="md:hidden divide-y divide-slate-200" aria-label="Lista de servidores">
+                    {filteredUsers.map((item) => {
+                      const isSelf = item.uid === currentUser?.uid;
+                      const effectiveDepts: DepartmentId[] =
+                        item.role === 'admin' ? ['decater', 'degeo'] : item.departments;
+
+                      return (
+                        <li key={item.uid} className="p-4 space-y-3 bg-white">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900">
+                                {item.nome}
+                                {isSelf && (
+                                  <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-brand-primary border border-blue-200">
+                                    Você
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-xs text-slate-500 font-mono truncate mt-0.5">
+                                {item.email}
+                              </p>
+                            </div>
+
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                                item.active
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-rose-50 text-rose-800 border border-rose-200'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  item.active ? 'bg-emerald-500' : 'bg-rose-500'
+                                }`}
+                              />
+                              {item.active ? 'Ativo' : 'Inativo'}
+                            </span>
+                          </div>
+
+                          {(item.matricula || item.cargo) && (
+                            <p className="text-xs text-slate-600">
+                              {item.matricula && (
+                                <span className="font-mono font-semibold text-slate-800">
+                                  {item.matricula}
+                                </span>
+                              )}
+                              {item.matricula && item.cargo ? ' · ' : ''}
+                              {item.cargo}
+                            </p>
+                          )}
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-bold ${
+                                item.role === 'admin'
+                                  ? 'bg-blue-50 text-brand-dark border-blue-200'
+                                  : item.role === 'gestor'
+                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {USER_ROLE_LABELS[item.role]}
+                            </span>
+                            {effectiveDepts.includes('decater') && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-brand-dark border border-blue-200 text-[11px] font-bold">
+                                <Building2 size={11} aria-hidden="true" />
+                                DECATER
+                              </span>
+                            )}
+                            {effectiveDepts.includes('degeo') && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
+                                <Globe2 size={11} aria-hidden="true" />
+                                DEGEO
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2 flex-wrap">
+                            {confirmDeleteUid === item.uid ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyUserUid === item.uid}
+                                  onClick={() => handleDeleteUser(item.uid)}
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-600 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  {busyUserUid === item.uid ? 'Excluindo...' : 'Confirmar Exclusão'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteUid(null)}
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditUser(item)}
+                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-xs font-semibold text-slate-700 hover:text-brand-dark cursor-pointer"
+                                >
+                                  <Pencil size={14} aria-hidden="true" />
+                                  <span>Editar</span>
+                                </button>
+                                {!isSelf && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busyUserUid === item.uid}
+                                      onClick={() => handleToggleActive(item)}
+                                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-amber-50 disabled:opacity-50 text-xs font-semibold text-slate-700 hover:text-amber-800 cursor-pointer"
+                                    >
+                                      <Power size={14} aria-hidden="true" />
+                                      <span>{item.active ? 'Desativar' : 'Reativar'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteUid(item.uid)}
+                                      aria-label={`Excluir ${item.nome}`}
+                                      className="min-w-[40px] min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer"
+                                    >
+                                      <Trash2 size={15} aria-hidden="true" />
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {/* Tabela Desktop/Tablet (md+) */}
+                  <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
@@ -621,7 +878,7 @@ export const AdminPage: React.FC = () => {
                                   </span>
                                 )}
                                 {effectiveDepts.length === 0 && (
-                                  <span className="text-slate-400">Sem alocação</span>
+                                  <span className="text-slate-600">Sem alocação</span>
                                 )}
                               </div>
                             </td>
@@ -648,10 +905,11 @@ export const AdminPage: React.FC = () => {
                                 <div className="inline-flex items-center gap-1">
                                   <button
                                     type="button"
+                                    disabled={busyUserUid === item.uid}
                                     onClick={() => handleDeleteUser(item.uid)}
-                                    className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
+                                    className="px-2.5 py-1 rounded-md bg-rose-600 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
                                   >
-                                    Excluir
+                                    {busyUserUid === item.uid ? 'Excluindo...' : 'Excluir'}
                                   </button>
                                   <button
                                     type="button"
@@ -666,18 +924,19 @@ export const AdminPage: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => openEditUser(item)}
-                                    className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 cursor-pointer"
+                                    className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 cursor-pointer"
                                     title="Editar permissões"
                                     aria-label={`Editar ${item.nome}`}
                                   >
-                                    <Pencil size={15} />
+                                    <Pencil size={15} aria-hidden="true" />
                                   </button>
                                   {!isSelf && (
                                     <>
                                       <button
                                         type="button"
+                                        disabled={busyUserUid === item.uid}
                                         onClick={() => handleToggleActive(item)}
-                                        className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                                        className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
                                         title={item.active ? 'Desativar conta' : 'Reativar conta'}
                                         aria-label={
                                           item.active
@@ -685,16 +944,16 @@ export const AdminPage: React.FC = () => {
                                             : `Reativar ${item.nome}`
                                         }
                                       >
-                                        <Power size={15} />
+                                        <Power size={15} aria-hidden="true" />
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setConfirmDeleteUid(item.uid)}
-                                        className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                        className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
                                         title="Excluir servidor"
                                         aria-label={`Excluir ${item.nome}`}
                                       >
-                                        <Trash2 size={15} />
+                                        <Trash2 size={15} aria-hidden="true" />
                                       </button>
                                     </>
                                   )}
@@ -706,7 +965,8 @@ export const AdminPage: React.FC = () => {
                       })}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </section>
           </div>
@@ -714,7 +974,12 @@ export const AdminPage: React.FC = () => {
 
         {/* ==================== ABA 2: CATÁLOGO DE FERRAMENTAS ==================== */}
         {activeTab === 'tools' && (
-          <div className="space-y-5 animate-fade-up">
+          <div
+            id="admin-panel-tools"
+            role="tabpanel"
+            aria-labelledby="admin-tab-tools"
+            className="space-y-5 animate-fade-up"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900">
@@ -787,7 +1052,7 @@ export const AdminPage: React.FC = () => {
                           `Ferramenta "${tool.shortName}" ${!tool.enabled ? 'ativada' : 'desativada'}.`
                         );
                       }}
-                      className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                     >
                       <Power size={13} aria-hidden="true" />
                       <span>{tool.enabled ? 'Desativar' : 'Ativar'}</span>
@@ -797,7 +1062,7 @@ export const AdminPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => openEditTool(tool)}
-                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold cursor-pointer"
                       >
                         <Pencil size={13} aria-hidden="true" />
                         <span>Editar / URL</span>
@@ -812,7 +1077,7 @@ export const AdminPage: React.FC = () => {
                               setConfirmDeleteToolId(null);
                               showToast('success', 'Ferramenta removida.');
                             }}
-                            className="min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer"
+                            className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer"
                           >
                             Confirmar Exclusão
                           </button>
@@ -820,7 +1085,7 @@ export const AdminPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteToolId(tool.id)}
-                            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                            className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
                             aria-label={`Excluir ferramenta ${tool.name}`}
                           >
                             <Trash2 size={14} />
@@ -836,402 +1101,374 @@ export const AdminPage: React.FC = () => {
       </main>
 
       {/* ==================== MODAL DE USUÁRIO ==================== */}
-      {userModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="admin-user-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 id="admin-user-modal-title" className="text-base font-extrabold text-slate-900">
-                {userForm.uid ? 'Editar Servidor e Permissões' : 'Cadastrar Novo Servidor'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setUserModalOpen(false)}
-                aria-label="Fechar modal"
-                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+      <Modal
+        open={userModalOpen}
+        onClose={() => setUserModalOpen(false)}
+        title={userForm.uid ? 'Editar Servidor e Permissões' : 'Cadastrar Novo Servidor'}
+        maxWidthClass="max-w-lg"
+        closeDisabled={savingUser}
+        onSubmit={handleSaveUser}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={savingUser}
+              onClick={() => setUserModalOpen(false)}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingUser}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+            >
+              {savingUser ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+              <span>{userForm.uid ? 'Salvar Permissões' : 'Cadastrar Servidor'}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label
+              htmlFor="uf-nome"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Nome Completo *
+            </label>
+            <input
+              id="uf-nome"
+              type="text"
+              required
+              value={userForm.nome}
+              onChange={(e) => setUserForm((p) => ({ ...p, nome: e.target.value }))}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+          </div>
+
+          <div className={`grid grid-cols-1 gap-3 ${userForm.uid ? '' : 'sm:grid-cols-2'}`}>
+            <div>
+              <label
+                htmlFor="uf-email"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
               >
-                <X size={18} />
-              </button>
+                E-mail Institucional *
+              </label>
+              <input
+                id="uf-email"
+                type="email"
+                required
+                disabled={Boolean(userForm.uid)}
+                value={userForm.email}
+                onChange={(e) => setUserForm((p) => ({ ...p, email: e.target.value }))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm"
+              />
             </div>
 
-            <form onSubmit={handleSaveUser} className="p-6 space-y-4">
+            {!userForm.uid && (
               <div>
                 <label
-                  htmlFor="uf-nome"
+                  htmlFor="uf-pass"
                   className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
                 >
-                  Nome Completo *
+                  Senha Inicial *
                 </label>
                 <input
-                  id="uf-nome"
-                  type="text"
+                  id="uf-pass"
+                  type="password"
                   required
-                  value={userForm.nome}
-                  onChange={(e) => setUserForm((p) => ({ ...p, nome: e.target.value }))}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  minLength={6}
+                  placeholder="Mínimo 6 caracteres"
+                  value={userForm.password}
+                  onChange={(e) => setUserForm((p) => ({ ...p, password: e.target.value }))}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm placeholder:text-slate-500"
                 />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="uf-email"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    E-mail Institucional *
-                  </label>
-                  <input
-                    id="uf-email"
-                    type="email"
-                    required
-                    disabled={Boolean(userForm.uid)}
-                    value={userForm.email}
-                    onChange={(e) => setUserForm((p) => ({ ...p, email: e.target.value }))}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm"
-                  />
-                </div>
-
-                {!userForm.uid && (
-                  <div>
-                    <label
-                      htmlFor="uf-pass"
-                      className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                    >
-                      Senha Inicial *
-                    </label>
-                    <input
-                      id="uf-pass"
-                      type="password"
-                      required
-                      minLength={6}
-                      placeholder="Mínimo 6 caracteres"
-                      value={userForm.password}
-                      onChange={(e) => setUserForm((p) => ({ ...p, password: e.target.value }))}
-                      className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="uf-mat"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Matrícula
-                  </label>
-                  <input
-                    id="uf-mat"
-                    type="text"
-                    placeholder="Ex: DEC-0115"
-                    value={userForm.matricula}
-                    onChange={(e) => setUserForm((p) => ({ ...p, matricula: e.target.value }))}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="uf-cargo"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Cargo / Função
-                  </label>
-                  <input
-                    id="uf-cargo"
-                    type="text"
-                    placeholder="Ex: Analista de Geoprocessamento"
-                    value={userForm.cargo}
-                    onChange={(e) => setUserForm((p) => ({ ...p, cargo: e.target.value }))}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="uf-role"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Nível de Permissão (RBAC) *
-                </label>
-                <select
-                  id="uf-role"
-                  value={userForm.role}
-                  onChange={(e) => {
-                    const nextRole = e.target.value as UserRole;
-                    setUserForm((p) => ({
-                      ...p,
-                      role: nextRole,
-                      departments: nextRole === 'admin' ? ['decater', 'degeo'] : p.departments,
-                    }));
-                  }}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                >
-                  <option value="servidor">Servidor Técnico (acesso aos setores alocados)</option>
-                  <option value="gestor">Gestor Departamental (pode gerenciar atividades do setor)</option>
-                  <option value="admin">Administrador (acesso total + gestão de usuários e ferramentas)</option>
-                </select>
-              </div>
-
-              <fieldset className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <legend className="px-1 text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Alocação por Departamento
-                </legend>
-                <p className="text-[11px] text-slate-600 mb-3">
-                  Define quais painéis verticais aparecerão no Hub e quais rotas serão liberadas.
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {(
-                    [
-                      ['decater', 'DECATER', 'Cadastro Territorial'],
-                      ['degeo', 'DEGEO', 'Geoprocessamento'],
-                    ] as [DepartmentId, string, string][]
-                  ).map(([deptId, sigla, label]) => {
-                    const checked =
-                      userForm.role === 'admin' || userForm.departments.includes(deptId);
-                    return (
-                      <label
-                        key={deptId}
-                        className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-blue-50 border-brand-primary/50 text-brand-dark'
-                            : 'bg-white border-slate-200 text-slate-700'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={userForm.role === 'admin'}
-                          onChange={() => toggleFormDepartment(deptId)}
-                          className="mt-0.5 w-4 h-4 accent-brand-primary"
-                        />
-                        <span>
-                          <span className="block text-xs font-extrabold">{sigla}</span>
-                          <span className="block text-[11px] text-slate-600">{label}</span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
-
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setUserModalOpen(false)}
-                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingUser}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                >
-                  {savingUser ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                  <span>{userForm.uid ? 'Salvar Permissões' : 'Cadastrar Servidor'}</span>
-                </button>
-              </div>
-            </form>
+            )}
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="uf-mat"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Matrícula
+              </label>
+              <input
+                id="uf-mat"
+                type="text"
+                placeholder="Ex: DEC-0115"
+                value={userForm.matricula}
+                onChange={(e) => setUserForm((p) => ({ ...p, matricula: e.target.value }))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono placeholder:text-slate-500"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="uf-cargo"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Cargo / Função
+              </label>
+              <input
+                id="uf-cargo"
+                type="text"
+                placeholder="Ex: Analista de Geoprocessamento"
+                value={userForm.cargo}
+                onChange={(e) => setUserForm((p) => ({ ...p, cargo: e.target.value }))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm placeholder:text-slate-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="uf-role"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Nível de Permissão (RBAC) *
+            </label>
+            <select
+              id="uf-role"
+              value={userForm.role}
+              onChange={(e) => {
+                const nextRole = e.target.value as UserRole;
+                setUserForm((p) => ({
+                  ...p,
+                  role: nextRole,
+                  departments: nextRole === 'admin' ? ['decater', 'degeo'] : p.departments,
+                }));
+              }}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+            >
+              <option value="servidor">Servidor Técnico (acesso aos setores alocados)</option>
+              <option value="gestor">Gestor Departamental (pode gerenciar atividades do setor)</option>
+              <option value="admin">Administrador (acesso total + gestão de usuários e ferramentas)</option>
+            </select>
+          </div>
+
+          <fieldset className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <legend className="px-1 text-xs font-bold uppercase tracking-wider text-slate-700">
+              Alocação por Departamento
+            </legend>
+            <p className="text-[11px] text-slate-600 mb-3">
+              Define quais painéis verticais aparecerão no Hub e quais rotas serão liberadas.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(
+                [
+                  ['decater', 'DECATER', 'Cadastro Territorial'],
+                  ['degeo', 'DEGEO', 'Geoprocessamento'],
+                ] as [DepartmentId, string, string][]
+              ).map(([deptId, sigla, label]) => {
+                const checked =
+                  userForm.role === 'admin' || userForm.departments.includes(deptId);
+                return (
+                  <label
+                    key={deptId}
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-blue-50 border-brand-primary/50 text-brand-dark'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={userForm.role === 'admin'}
+                      onChange={() => toggleFormDepartment(deptId)}
+                      className="mt-0.5 w-4 h-4 accent-brand-primary"
+                    />
+                    <span>
+                      <span className="block text-xs font-extrabold">{sigla}</span>
+                      <span className="block text-[11px] text-slate-600">{label}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
         </div>
-      )}
+      </Modal>
 
       {/* ==================== MODAL DE FERRAMENTA ==================== */}
-      {toolModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="admin-tool-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 id="admin-tool-modal-title" className="text-base font-extrabold text-slate-900">
-                {toolForm.id ? 'Configurar Ferramenta' : 'Registrar Nova Ferramenta'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setToolModalOpen(false)}
-                aria-label="Fechar modal"
-                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+      <Modal
+        open={toolModalOpen}
+        onClose={() => setToolModalOpen(false)}
+        title={toolForm.id ? 'Configurar Ferramenta' : 'Registrar Nova Ferramenta'}
+        maxWidthClass="max-w-lg"
+        closeDisabled={savingTool}
+        onSubmit={handleSaveTool}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={savingTool}
+              onClick={() => setToolModalOpen(false)}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingTool}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+            >
+              {savingTool ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+              <span>Salvar Ferramenta</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="tf-dept"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
               >
-                <X size={18} />
-              </button>
+                Departamento *
+              </label>
+              <select
+                id="tf-dept"
+                value={toolForm.departmentId}
+                disabled={Boolean(toolForm.id)}
+                onChange={(e) =>
+                  setToolForm((p) => ({ ...p, departmentId: e.target.value as DepartmentId }))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-semibold"
+              >
+                <option value="decater">DECATER</option>
+                <option value="degeo">DEGEO</option>
+              </select>
             </div>
 
-            <form onSubmit={handleSaveTool} className="p-6 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="tf-dept"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Departamento *
-                  </label>
-                  <select
-                    id="tf-dept"
-                    value={toolForm.departmentId}
-                    disabled={Boolean(toolForm.id)}
-                    onChange={(e) =>
-                      setToolForm((p) => ({ ...p, departmentId: e.target.value as DepartmentId }))
-                    }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-semibold"
-                  >
-                    <option value="decater">DECATER</option>
-                    <option value="degeo">DEGEO</option>
-                  </select>
-                </div>
+            <div>
+              <label
+                htmlFor="tf-slug"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Identificador (slug) *
+              </label>
+              <input
+                id="tf-slug"
+                type="text"
+                required
+                disabled={Boolean(toolForm.id)}
+                placeholder="ex: cim, geoportal"
+                value={toolForm.slug}
+                onChange={(e) => setToolForm((p) => ({ ...p, slug: e.target.value }))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-mono placeholder:text-slate-500"
+              />
+            </div>
+          </div>
 
-                <div>
-                  <label
-                    htmlFor="tf-slug"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Identificador (slug) *
-                  </label>
-                  <input
-                    id="tf-slug"
-                    type="text"
-                    required
-                    disabled={Boolean(toolForm.id)}
-                    placeholder="ex: cim, geoportal"
-                    value={toolForm.slug}
-                    onChange={(e) => setToolForm((p) => ({ ...p, slug: e.target.value }))}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-mono"
-                  />
-                </div>
-              </div>
+          <div>
+            <label
+              htmlFor="tf-name"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Nome da Ferramenta *
+            </label>
+            <input
+              id="tf-name"
+              type="text"
+              required
+              value={toolForm.name}
+              onChange={(e) => setToolForm((p) => ({ ...p, name: e.target.value }))}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+          </div>
 
-              <div>
-                <label
-                  htmlFor="tf-name"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Nome da Ferramenta *
-                </label>
-                <input
-                  id="tf-name"
-                  type="text"
-                  required
-                  value={toolForm.name}
-                  onChange={(e) => setToolForm((p) => ({ ...p, name: e.target.value }))}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
+          <div>
+            <label
+              htmlFor="tf-desc"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Descrição
+            </label>
+            <textarea
+              id="tf-desc"
+              rows={2}
+              value={toolForm.description}
+              onChange={(e) => setToolForm((p) => ({ ...p, description: e.target.value }))}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+          </div>
 
-              <div>
-                <label
-                  htmlFor="tf-desc"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Descrição
-                </label>
-                <textarea
-                  id="tf-desc"
-                  rows={2}
-                  value={toolForm.description}
-                  onChange={(e) => setToolForm((p) => ({ ...p, description: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="tf-mode"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Modo de Integração *
+              </label>
+              <select
+                id="tf-mode"
+                value={toolForm.integrationMode}
+                onChange={(e) =>
+                  setToolForm((p) => ({
+                    ...p,
+                    integrationMode: e.target.value as ToolIntegrationMode,
+                  }))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+              >
+                <option value="embed">Embutido no Portal (iframe)</option>
+                <option value="external">Link Externo (nova aba)</option>
+                <option value="internal">Módulo React Nativo</option>
+              </select>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="tf-mode"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Modo de Integração *
-                  </label>
-                  <select
-                    id="tf-mode"
-                    value={toolForm.integrationMode}
-                    onChange={(e) =>
-                      setToolForm((p) => ({
-                        ...p,
-                        integrationMode: e.target.value as ToolIntegrationMode,
-                      }))
-                    }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                  >
-                    <option value="embed">Embutido no Portal (iframe)</option>
-                    <option value="external">Link Externo (nova aba)</option>
-                    <option value="internal">Módulo React Nativo</option>
-                  </select>
-                </div>
+            <div>
+              <label
+                htmlFor="tf-icon"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Ícone
+              </label>
+              <select
+                id="tf-icon"
+                value={toolForm.iconName}
+                onChange={(e) =>
+                  setToolForm((p) => ({ ...p, iconName: e.target.value as ToolIconName }))
+                }
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+              >
+                <option value="clipboard">Prancheta (Cadastro/CIM)</option>
+                <option value="map">Mapa (WebGIS)</option>
+                <option value="layers">Camadas (GIS)</option>
+                <option value="database">Banco de Dados</option>
+                <option value="file-search">Consulta / Documentos</option>
+                <option value="compass">Cartografia</option>
+                <option value="wrench">Ferramenta Geral</option>
+              </select>
+            </div>
+          </div>
 
-                <div>
-                  <label
-                    htmlFor="tf-icon"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                  >
-                    Ícone
-                  </label>
-                  <select
-                    id="tf-icon"
-                    value={toolForm.iconName}
-                    onChange={(e) =>
-                      setToolForm((p) => ({ ...p, iconName: e.target.value as ToolIconName }))
-                    }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                  >
-                    <option value="clipboard">Prancheta (Cadastro/CIM)</option>
-                    <option value="map">Mapa (WebGIS)</option>
-                    <option value="layers">Camadas (GIS)</option>
-                    <option value="database">Banco de Dados</option>
-                    <option value="file-search">Consulta / Documentos</option>
-                    <option value="compass">Cartografia</option>
-                    <option value="wrench">Ferramenta Geral</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="tf-url"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  URL ou Rota de Destino
-                </label>
-                <input
-                  id="tf-url"
-                  type="text"
-                  placeholder="https://censo-imobiliario-i-nline.vercel.app"
-                  value={toolForm.routeOrUrl}
-                  onChange={(e) => setToolForm((p) => ({ ...p, routeOrUrl: e.target.value }))}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-                />
-              </div>
-
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setToolModalOpen(false)}
-                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingTool}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                >
-                  {savingTool ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                  <span>Salvar Ferramenta</span>
-                </button>
-              </div>
-            </form>
+          <div>
+            <label
+              htmlFor="tf-url"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              URL ou Rota de Destino
+            </label>
+            <input
+              id="tf-url"
+              type="text"
+              placeholder="https://geoportal.itaquaquecetuba.sp.gov.br"
+              value={toolForm.routeOrUrl}
+              onChange={(e) => setToolForm((p) => ({ ...p, routeOrUrl: e.target.value }))}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono placeholder:text-slate-500"
+            />
           </div>
         </div>
-      )}
+      </Modal>
     </PortalShell>
   );
 };
