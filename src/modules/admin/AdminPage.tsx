@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Building2,
   Check,
+  Clock,
   Globe2,
   Loader2,
   Pencil,
@@ -13,7 +14,9 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  UserCheck,
   UserPlus,
+  UserX,
   Users,
   Wrench,
   X,
@@ -23,20 +26,23 @@ import { PortalShell } from '../../core/layout/PortalShell';
 import { useTools } from '../../core/registry/ToolsContext';
 import { portalBackend } from '../../core/repositories';
 import {
+  SERVER_TYPE_LABELS,
   USER_ROLE_LABELS,
   type CreateUserInput,
   type DepartmentId,
+  type ServerType,
   type ToolDefinition,
   type ToolIconName,
   type ToolIntegrationMode,
   type UserProfile,
   type UserRole,
 } from '../../core/types';
-import { Modal } from '../../shared/components/Modal';
+import { ConfirmDialog, Modal } from '../../shared/components/Modal';
 import { ToolIcon } from '../../shared/components/ToolIcon';
 import { isSafeToolTarget } from '../../shared/utils/safeUrl';
 
 type AdminTab = 'users' | 'tools';
+type UserStatusFilter = 'all' | 'pending' | 'active' | 'inactive';
 
 interface UserFormState {
   uid?: string;
@@ -45,9 +51,12 @@ interface UserFormState {
   password: string;
   matricula: string;
   cargo: string;
+  serverType: ServerType | '';
   role: UserRole;
   departments: DepartmentId[];
   active: boolean;
+  isApprovalFlow?: boolean;
+  requestedDiretor?: boolean;
 }
 
 const EMPTY_USER_FORM: UserFormState = {
@@ -56,6 +65,7 @@ const EMPTY_USER_FORM: UserFormState = {
   password: '',
   matricula: '',
   cargo: '',
+  serverType: 'cadastrador',
   role: 'servidor',
   departments: ['decater'],
   active: true,
@@ -104,11 +114,13 @@ export const AdminPage: React.FC = () => {
   const [usersLoadError, setUsersLoadError] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState<'all' | DepartmentId>('all');
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>('all');
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [userForm, setUserForm] = useState<UserFormState>(EMPTY_USER_FORM);
   const [savingUser, setSavingUser] = useState(false);
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<UserProfile | null>(null);
 
   // Estado de Ferramentas
   const [toolModalOpen, setToolModalOpen] = useState(false);
@@ -167,30 +179,63 @@ export const AdminPage: React.FC = () => {
     loadUsers();
   }, [loadUsers]);
 
+  const pendingUsers = useMemo(
+    () =>
+      users
+        .filter((u) => !u.active && u.approvalStatus === 'pending')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [users]
+  );
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return users.filter((u) => {
+      const isPending = !u.active && u.approvalStatus === 'pending';
+      if (statusFilter === 'pending' && !isPending) return false;
+      if (statusFilter === 'active' && !u.active) return false;
+      if (statusFilter === 'inactive' && (u.active || isPending)) return false;
+
       if (deptFilter !== 'all' && u.role !== 'admin' && !u.departments.includes(deptFilter)) {
         return false;
       }
       if (q) {
-        const hay = `${u.nome} ${u.email} ${u.matricula} ${u.cargo}`.toLowerCase();
+        const typeLabel = u.serverType ? SERVER_TYPE_LABELS[u.serverType] : '';
+        const hay = `${u.nome} ${u.email} ${u.matricula} ${u.cargo} ${typeLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [users, userSearch, deptFilter]);
+  }, [users, userSearch, deptFilter, statusFilter]);
 
   const userStats = useMemo(() => {
     const total = users.length;
     const ativos = users.filter((u) => u.active).length;
-    const decater = users.filter((u) => u.role === 'admin' || u.departments.includes('decater')).length;
-    const degeo = users.filter((u) => u.role === 'admin' || u.departments.includes('degeo')).length;
-    return { total, ativos, decater, degeo };
-  }, [users]);
+    const pendentes = pendingUsers.length;
+    const decater = users.filter((u) => u.active && (u.role === 'admin' || u.departments.includes('decater'))).length;
+    const degeo = users.filter((u) => u.active && (u.role === 'admin' || u.departments.includes('degeo'))).length;
+    return { total, ativos, pendentes, decater, degeo };
+  }, [users, pendingUsers.length]);
 
   const openCreateUser = () => {
     setUserForm(EMPTY_USER_FORM);
+    setUserModalOpen(true);
+  };
+
+  const openApproveUser = (target: UserProfile) => {
+    setUserForm({
+      uid: target.uid,
+      nome: target.nome,
+      email: target.email,
+      password: '',
+      matricula: target.matricula || '',
+      cargo: target.cargo || (target.serverType ? SERVER_TYPE_LABELS[target.serverType] : ''),
+      serverType: target.serverType || 'cadastrador',
+      role: 'servidor',
+      departments: ['decater'],
+      active: true,
+      isApprovalFlow: true,
+      requestedDiretor: target.serverType === 'diretor',
+    });
     setUserModalOpen(true);
   };
 
@@ -202,11 +247,34 @@ export const AdminPage: React.FC = () => {
       password: '',
       matricula: target.matricula || '',
       cargo: target.cargo || '',
+      serverType: target.serverType || '',
       role: target.role,
       departments: target.role === 'admin' ? ['decater', 'degeo'] : [...target.departments],
       active: target.active,
+      isApprovalFlow: !target.active && target.approvalStatus === 'pending',
+      requestedDiretor: target.serverType === 'diretor',
     });
     setUserModalOpen(true);
+  };
+
+  const handleRejectPending = async () => {
+    if (!rejectTarget || !currentUser || busyUserUid) return;
+    setBusyUserUid(rejectTarget.uid);
+    try {
+      const updated = await portalBackend.users.update(rejectTarget.uid, {
+        active: false,
+        approvalStatus: 'rejected',
+        approvedBy: currentUser.uid,
+        approvedAt: new Date().toISOString(),
+      });
+      setUsers((prev) => prev.map((u) => (u.uid === updated.uid ? updated : u)));
+      showToast('success', `Solicitação de ${updated.nome} recusada.`);
+      setRejectTarget(null);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Erro ao recusar solicitação.');
+    } finally {
+      setBusyUserUid(null);
+    }
   };
 
   const toggleFormDepartment = (dept: DepartmentId) => {
@@ -236,20 +304,36 @@ export const AdminPage: React.FC = () => {
           throw new Error('Você não pode remover seu próprio papel de administrador ou se desativar.');
         }
 
+        const now = new Date().toISOString();
         const updated = await portalBackend.users.update(userForm.uid, {
           nome: userForm.nome.trim(),
           matricula: userForm.matricula.trim(),
-          cargo: userForm.cargo.trim(),
+          cargo:
+            userForm.cargo.trim() ||
+            (userForm.serverType ? SERVER_TYPE_LABELS[userForm.serverType] : ''),
+          ...(userForm.serverType ? { serverType: userForm.serverType } : {}),
           role: userForm.role,
           departments: userForm.role === 'admin' ? ['decater', 'degeo'] : userForm.departments,
-          active: userForm.active,
+          active: userForm.isApprovalFlow ? true : userForm.active,
+          ...(userForm.isApprovalFlow
+            ? {
+                approvalStatus: 'approved',
+                approvedBy: currentUser.uid,
+                approvedAt: now,
+              }
+            : {}),
         });
         setUsers((prev) =>
           prev
             .map((u) => (u.uid === updated.uid ? updated : u))
             .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
         );
-        showToast('success', `Permissões de ${updated.nome} atualizadas.`);
+        showToast(
+          'success',
+          userForm.isApprovalFlow
+            ? `Cadastro de ${updated.nome} aprovado e acesso liberado.`
+            : `Permissões de ${updated.nome} atualizadas.`
+        );
       } else {
         if (userForm.password.length < 6) {
           throw new Error('A senha inicial deve possuir no mínimo 6 caracteres.');
@@ -260,6 +344,7 @@ export const AdminPage: React.FC = () => {
           password: userForm.password,
           matricula: userForm.matricula.trim(),
           cargo: userForm.cargo.trim(),
+          ...(userForm.serverType ? { serverType: userForm.serverType } : {}),
           role: userForm.role,
           departments: userForm.role === 'admin' ? ['decater', 'degeo'] : userForm.departments,
           active: userForm.active,
@@ -282,9 +367,23 @@ export const AdminPage: React.FC = () => {
       showToast('error', 'Não é possível desativar sua própria conta de administrador.');
       return;
     }
+    if (!target.active && target.approvalStatus === 'pending') {
+      openApproveUser(target);
+      return;
+    }
     setBusyUserUid(target.uid);
     try {
-      const updated = await portalBackend.users.update(target.uid, { active: !target.active });
+      const nextActive = !target.active;
+      const updated = await portalBackend.users.update(target.uid, {
+        active: nextActive,
+        ...(nextActive && target.approvalStatus === 'rejected' && currentUser
+          ? {
+              approvalStatus: 'approved',
+              approvedBy: currentUser.uid,
+              approvedAt: new Date().toISOString(),
+            }
+          : {}),
+      });
       setUsers((prev) => prev.map((u) => (u.uid === updated.uid ? updated : u)));
       showToast(
         'success',
@@ -522,17 +621,30 @@ export const AdminPage: React.FC = () => {
           >
             {/* Faixa de Resumo Compacta */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+              <button
+                type="button"
+                onClick={() =>
+                  setStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'))
+                }
+                aria-pressed={statusFilter === 'pending'}
+                className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs transition-colors cursor-pointer ${
+                  statusFilter === 'pending'
+                    ? 'bg-amber-50 border-amber-400'
+                    : userStats.pendentes > 0
+                      ? 'bg-amber-50/60 border-amber-300 hover:border-amber-400'
+                      : 'bg-white border-slate-200 hover:border-slate-300'
+                }`}
+              >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 text-brand-dark flex items-center justify-center shrink-0">
-                    <Users size={16} aria-hidden="true" />
+                  <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                    <Clock size={16} aria-hidden="true" />
                   </div>
-                  <p className="text-xs font-bold text-slate-700 truncate">Servidores</p>
+                  <p className="text-xs font-bold text-slate-700 truncate">Pendentes</p>
                 </div>
-                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
-                  {userStats.total}
+                <p className="text-lg sm:text-xl font-extrabold text-amber-900 tabular-nums shrink-0">
+                  {userStats.pendentes}
                 </p>
-              </div>
+              </button>
 
               <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -571,6 +683,89 @@ export const AdminPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Painel Destacado: Solicitações Aguardando Aprovação do Diretor */}
+            {pendingUsers.length > 0 && (
+              <section
+                aria-label="Solicitações de cadastro aguardando aprovação do diretor"
+                className="bg-amber-50/80 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0">
+                      <Clock size={18} aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-extrabold text-amber-950 flex items-center gap-2 flex-wrap">
+                        <span>Solicitações Aguardando Aprovação do Diretor</span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950 text-[11px] font-extrabold tabular-nums">
+                          {pendingUsers.length}
+                        </span>
+                      </h2>
+                      <p className="text-xs text-amber-900 mt-0.5">
+                        Analise o tipo de servidor informado e defina o nível de acesso e
+                        departamentos antes de liberar o login.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <ul className="divide-y divide-amber-200/80 bg-white rounded-xl border border-amber-200 overflow-hidden">
+                  {pendingUsers.map((req) => {
+                    const createdLabel = req.createdAt
+                      ? new Date(req.createdAt).toLocaleDateString('pt-BR')
+                      : '';
+                    return (
+                      <li
+                        key={req.uid}
+                        className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="text-sm font-bold text-slate-900">{req.nome}</p>
+                            {req.serverType && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 text-brand-dark border border-blue-200 text-[11px] font-bold">
+                                {SERVER_TYPE_LABELS[req.serverType]}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-600 font-mono truncate mt-0.5">
+                            {req.email}
+                            {createdLabel && (
+                              <span className="font-sans text-slate-500">
+                                {' '}
+                                · solicitado em {createdLabel}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={busyUserUid === req.uid}
+                            onClick={() => openApproveUser(req)}
+                            className="inline-flex items-center gap-1.5 min-h-[42px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-50 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                          >
+                            <UserCheck size={14} aria-hidden="true" />
+                            <span>Aprovar e Definir Acesso</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyUserUid === req.uid}
+                            onClick={() => setRejectTarget(req)}
+                            className="inline-flex items-center gap-1.5 min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 disabled:opacity-50 text-rose-700 text-xs font-bold transition-colors cursor-pointer"
+                          >
+                            <UserX size={14} aria-hidden="true" />
+                            <span>Recusar</span>
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
             {/* Tabela de Usuários */}
             <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -603,6 +798,20 @@ export const AdminPage: React.FC = () => {
                     <option value="all">Todos os departamentos</option>
                     <option value="decater">Alocados no DECATER</option>
                     <option value="degeo">Alocados no DEGEO</option>
+                  </select>
+
+                  <select
+                    aria-label="Filtrar por situação da conta"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as UserStatusFilter)}
+                    className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
+                  >
+                    <option value="all">Todas as situações</option>
+                    <option value="pending">
+                      Aguardando aprovação ({userStats.pendentes})
+                    </option>
+                    <option value="active">Contas ativas</option>
+                    <option value="inactive">Inativos / Recusados</option>
                   </select>
                 </div>
 
@@ -651,16 +860,17 @@ export const AdminPage: React.FC = () => {
                     Nenhum servidor encontrado
                   </h3>
                   <p className="mt-1 text-xs text-slate-600">
-                    {userSearch || deptFilter !== 'all'
+                    {userSearch || deptFilter !== 'all' || statusFilter !== 'all'
                       ? 'Nenhum registro corresponde aos filtros aplicados.'
                       : 'Cadastre o primeiro servidor clicando em "Cadastrar Servidor".'}
                   </p>
-                  {(userSearch || deptFilter !== 'all') && (
+                  {(userSearch || deptFilter !== 'all' || statusFilter !== 'all') && (
                     <button
                       type="button"
                       onClick={() => {
                         setUserSearch('');
                         setDeptFilter('all');
+                        setStatusFilter('all');
                       }}
                       className="mt-4 inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                     >
@@ -699,20 +909,38 @@ export const AdminPage: React.FC = () => {
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
                                 item.active
                                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : 'bg-rose-50 text-rose-800 border border-rose-200'
+                                  : item.approvalStatus === 'pending'
+                                    ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                                    : 'bg-rose-50 text-rose-800 border border-rose-200'
                               }`}
                             >
                               <span
                                 className={`w-1.5 h-1.5 rounded-full ${
-                                  item.active ? 'bg-emerald-500' : 'bg-rose-500'
+                                  item.active
+                                    ? 'bg-emerald-500'
+                                    : item.approvalStatus === 'pending'
+                                      ? 'bg-amber-500'
+                                      : 'bg-rose-500'
                                 }`}
                               />
-                              {item.active ? 'Ativo' : 'Inativo'}
+                              {item.active
+                                ? 'Ativo'
+                                : item.approvalStatus === 'pending'
+                                  ? 'Pendente'
+                                  : item.approvalStatus === 'rejected'
+                                    ? 'Recusado'
+                                    : 'Inativo'}
                             </span>
                           </div>
 
-                          {(item.matricula || item.cargo) && (
+                          {(item.serverType || item.matricula || item.cargo) && (
                             <p className="text-xs text-slate-600">
+                              {item.serverType && (
+                                <span className="font-bold text-brand-dark">
+                                  {SERVER_TYPE_LABELS[item.serverType]}
+                                </span>
+                              )}
+                              {item.serverType && (item.matricula || item.cargo) ? ' · ' : ''}
                               {item.matricula && (
                                 <span className="font-mono font-semibold text-slate-800">
                                   {item.matricula}
@@ -813,8 +1041,8 @@ export const AdminPage: React.FC = () => {
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                         <th className="px-5 py-3">Servidor</th>
-                        <th className="px-4 py-3">Matrícula / Cargo</th>
-                        <th className="px-4 py-3">Perfil (Role)</th>
+                        <th className="px-4 py-3">Tipo / Matrícula</th>
+                        <th className="px-4 py-3">Nível de Acesso</th>
                         <th className="px-4 py-3">Alocação no Portal</th>
                         <th className="px-4 py-3">Status</th>
                         <th className="px-5 py-3 text-right">Ações</th>
@@ -843,6 +1071,11 @@ export const AdminPage: React.FC = () => {
                             </td>
 
                             <td className="px-4 py-3.5">
+                              {item.serverType && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-800 mb-1">
+                                  {SERVER_TYPE_LABELS[item.serverType]}
+                                </span>
+                              )}
                               <p className="font-mono text-slate-700 font-semibold">
                                 {item.matricula || '—'}
                               </p>
@@ -888,15 +1121,27 @@ export const AdminPage: React.FC = () => {
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
                                   item.active
                                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                    : 'bg-rose-50 text-rose-800 border border-rose-200'
+                                    : item.approvalStatus === 'pending'
+                                      ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                                      : 'bg-rose-50 text-rose-800 border border-rose-200'
                                 }`}
                               >
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full ${
-                                    item.active ? 'bg-emerald-500' : 'bg-rose-500'
+                                    item.active
+                                      ? 'bg-emerald-500'
+                                      : item.approvalStatus === 'pending'
+                                        ? 'bg-amber-500'
+                                        : 'bg-rose-500'
                                   }`}
                                 />
-                                {item.active ? 'Ativo' : 'Inativo'}
+                                {item.active
+                                  ? 'Ativo'
+                                  : item.approvalStatus === 'pending'
+                                    ? 'Aguardando aprovação'
+                                    : item.approvalStatus === 'rejected'
+                                      ? 'Recusado'
+                                      : 'Inativo'}
                               </span>
                             </td>
 
@@ -1100,11 +1345,22 @@ export const AdminPage: React.FC = () => {
         )}
       </main>
 
-      {/* ==================== MODAL DE USUÁRIO ==================== */}
+      {/* ==================== MODAL DE USUÁRIO / APROVAÇÃO ==================== */}
       <Modal
         open={userModalOpen}
         onClose={() => setUserModalOpen(false)}
-        title={userForm.uid ? 'Editar Servidor e Permissões' : 'Cadastrar Novo Servidor'}
+        title={
+          userForm.isApprovalFlow
+            ? 'Aprovar Cadastro e Definir Acesso'
+            : userForm.uid
+              ? 'Editar Servidor e Permissões'
+              : 'Cadastrar Novo Servidor'
+        }
+        subtitle={
+          userForm.isApprovalFlow
+            ? 'Revise o tipo de servidor informado e defina o nível de permissão e departamentos.'
+            : undefined
+        }
         maxWidthClass="max-w-lg"
         closeDisabled={savingUser}
         onSubmit={handleSaveUser}
@@ -1123,13 +1379,33 @@ export const AdminPage: React.FC = () => {
               disabled={savingUser}
               className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
             >
-              {savingUser ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
-              <span>{userForm.uid ? 'Salvar Permissões' : 'Cadastrar Servidor'}</span>
+              {savingUser ? (
+                <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Check size={15} aria-hidden="true" />
+              )}
+              <span>
+                {userForm.isApprovalFlow
+                  ? 'Aprovar e Liberar Acesso'
+                  : userForm.uid
+                    ? 'Salvar Permissões'
+                    : 'Cadastrar Servidor'}
+              </span>
             </button>
           </>
         }
       >
         <div className="space-y-4">
+          {userForm.isApprovalFlow && userForm.requestedDiretor && (
+            <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs text-amber-950 flex items-start gap-2">
+              <AlertCircle size={15} className="text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Este solicitante informou o tipo <strong>Diretor</strong>. Confirme manualmente
+                abaixo o nível de permissão (RBAC) que deseja conceder.
+              </span>
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="uf-nome"
@@ -1143,7 +1419,7 @@ export const AdminPage: React.FC = () => {
               required
               value={userForm.nome}
               onChange={(e) => setUserForm((p) => ({ ...p, nome: e.target.value }))}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
             />
           </div>
 
@@ -1153,7 +1429,7 @@ export const AdminPage: React.FC = () => {
                 htmlFor="uf-email"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
               >
-                E-mail Institucional *
+                E-mail *
               </label>
               <input
                 id="uf-email"
@@ -1162,7 +1438,7 @@ export const AdminPage: React.FC = () => {
                 disabled={Boolean(userForm.uid)}
                 value={userForm.email}
                 onChange={(e) => setUserForm((p) => ({ ...p, email: e.target.value }))}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-base sm:text-sm"
               />
             </div>
 
@@ -1182,13 +1458,36 @@ export const AdminPage: React.FC = () => {
                   placeholder="Mínimo 6 caracteres"
                   value={userForm.password}
                   onChange={(e) => setUserForm((p) => ({ ...p, password: e.target.value }))}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm placeholder:text-slate-500"
+                  className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-500"
                 />
               </div>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label
+                htmlFor="uf-server-type"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Tipo de Servidor
+              </label>
+              <select
+                id="uf-server-type"
+                value={userForm.serverType}
+                onChange={(e) =>
+                  setUserForm((p) => ({ ...p, serverType: e.target.value as ServerType | '' }))
+                }
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-base sm:text-sm font-semibold"
+              >
+                <option value="">Não definido</option>
+                <option value="cadastrador">Cadastrador</option>
+                <option value="estagiario">Estagiário</option>
+                <option value="frente_de_trabalho">Frente de Trabalho</option>
+                <option value="diretor">Diretor</option>
+              </select>
+            </div>
+
             <div>
               <label
                 htmlFor="uf-mat"
@@ -1202,7 +1501,7 @@ export const AdminPage: React.FC = () => {
                 placeholder="Ex: DEC-0115"
                 value={userForm.matricula}
                 onChange={(e) => setUserForm((p) => ({ ...p, matricula: e.target.value }))}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono placeholder:text-slate-500"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-mono placeholder:text-slate-500"
               />
             </div>
 
@@ -1216,10 +1515,10 @@ export const AdminPage: React.FC = () => {
               <input
                 id="uf-cargo"
                 type="text"
-                placeholder="Ex: Analista de Geoprocessamento"
+                placeholder="Ex: Cadastrador"
                 value={userForm.cargo}
                 onChange={(e) => setUserForm((p) => ({ ...p, cargo: e.target.value }))}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm placeholder:text-slate-500"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-500"
               />
             </div>
           </div>
@@ -1242,11 +1541,13 @@ export const AdminPage: React.FC = () => {
                   departments: nextRole === 'admin' ? ['decater', 'degeo'] : p.departments,
                 }));
               }}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold"
             >
               <option value="servidor">Servidor Técnico (acesso aos setores alocados)</option>
               <option value="gestor">Gestor Departamental (pode gerenciar atividades do setor)</option>
-              <option value="admin">Administrador (acesso total + gestão de usuários e ferramentas)</option>
+              <option value="admin">
+                Diretor / Administrador (acesso total + aprovar cadastros e gerenciar ferramentas)
+              </option>
             </select>
           </div>
 
@@ -1469,6 +1770,20 @@ export const AdminPage: React.FC = () => {
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        onConfirm={handleRejectPending}
+        busy={Boolean(rejectTarget && busyUserUid === rejectTarget.uid)}
+        title="Recusar solicitação de cadastro"
+        confirmLabel="Confirmar Recusa"
+        description={
+          rejectTarget
+            ? `Tem certeza de que deseja recusar o cadastro de ${rejectTarget.nome} (${rejectTarget.email})?\n\nA conta permanecerá inativa e o solicitante não terá acesso ao portal.`
+            : ''
+        }
+      />
     </PortalShell>
   );
 };

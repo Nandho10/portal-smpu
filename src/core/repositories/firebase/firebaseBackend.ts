@@ -1,6 +1,7 @@
 import {
   EmailAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   reauthenticateWithCredential,
   sendPasswordResetEmail,
@@ -22,15 +23,17 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { getFirebaseServices, withSecondaryAuth } from '../../config/firebase';
-import type {
-  ActivityInput,
-  ActivityRecord,
-  CreateUserInput,
-  DepartmentId,
-  ToolDefinition,
-  UpdateUserInput,
-  UserProfile,
+import { getFirebaseServices, withSecondaryAuth, withSecondaryFirebase } from '../../config/firebase';
+import {
+  SERVER_TYPE_LABELS,
+  type ActivityInput,
+  type ActivityRecord,
+  type CreateUserInput,
+  type DepartmentId,
+  type SelfRegisterInput,
+  type ToolDefinition,
+  type UpdateUserInput,
+  type UserProfile,
 } from '../../types';
 import type { PortalBackend } from '../interfaces';
 
@@ -93,9 +96,84 @@ export const firebaseBackend: PortalBackend = {
       }
       if (!profile.active) {
         await firebaseSignOut(auth);
-        throw new Error('Usuário inativo. Contate o administrador da SMPU.');
+        if (profile.approvalStatus === 'pending') {
+          throw new Error(
+            'Seu cadastro ainda está aguardando aprovação do Diretor. Assim que for aprovado, seu acesso será liberado.'
+          );
+        }
+        if (profile.approvalStatus === 'rejected') {
+          throw new Error(
+            'Sua solicitação de cadastro não foi aprovada. Contate a diretoria da SMPU para mais informações.'
+          );
+        }
+        throw new Error('Usuário inativo. Contate o diretor ou administrador da SMPU.');
       }
       return profile;
+    },
+
+    async register(input: SelfRegisterInput) {
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const trimmedName = input.nome.trim();
+      if (!trimmedName) {
+        throw new Error('Informe seu nome completo.');
+      }
+      if (!normalizedEmail) {
+        throw new Error('Informe um e-mail válido.');
+      }
+      if (input.password.length < 6) {
+        throw new Error('A senha deve possuir no mínimo 6 caracteres.');
+      }
+
+      await withSecondaryFirebase(async ({ auth: secondaryAuth, db: secondaryDb }) => {
+        let createdUser = null as Awaited<ReturnType<typeof createUserWithEmailAndPassword>>['user'] | null;
+        try {
+          const cred = await createUserWithEmailAndPassword(
+            secondaryAuth,
+            normalizedEmail,
+            input.password
+          );
+          createdUser = cred.user;
+          const now = new Date().toISOString();
+          const pendingProfile: UserProfile = {
+            uid: cred.user.uid,
+            nome: trimmedName,
+            email: normalizedEmail,
+            matricula: '',
+            cargo: SERVER_TYPE_LABELS[input.serverType],
+            serverType: input.serverType,
+            role: 'servidor',
+            departments: [],
+            disabledTools: [],
+            active: false,
+            approvalStatus: 'pending',
+            createdAt: now,
+            updatedAt: now,
+            createdBy: cred.user.uid,
+          };
+
+          await setDoc(doc(secondaryDb, COLLECTIONS.users, cred.user.uid), pendingProfile);
+        } catch (err) {
+          // Evita conta órfã no Auth se o documento em portal_users falhar
+          if (createdUser) {
+            await deleteUser(createdUser).catch(() => {});
+          }
+          const code = (err as { code?: string })?.code;
+          if (code === 'auth/email-already-in-use') {
+            throw new Error(
+              'Este e-mail já possui cadastro. Caso ainda aguarde liberação, contate o Diretor ou utilize a opção de login.'
+            );
+          }
+          if (code === 'auth/invalid-email') {
+            throw new Error('O endereço de e-mail informado não é válido.');
+          }
+          if (code === 'auth/weak-password') {
+            throw new Error('A senha é muito fraca. Utilize pelo menos 6 caracteres.');
+          }
+          throw err;
+        } finally {
+          await firebaseSignOut(secondaryAuth).catch(() => {});
+        }
+      });
     },
 
     async signOut() {
@@ -157,11 +235,17 @@ export const firebaseBackend: PortalBackend = {
         nome: input.nome.trim(),
         email: input.email.trim().toLowerCase(),
         matricula: input.matricula?.trim() || '',
-        cargo: input.cargo?.trim() || '',
+        cargo:
+          input.cargo?.trim() ||
+          (input.serverType ? SERVER_TYPE_LABELS[input.serverType] : ''),
+        ...(input.serverType ? { serverType: input.serverType } : {}),
         role: input.role,
         departments,
         disabledTools: [],
         active: input.active ?? true,
+        approvalStatus: 'approved',
+        approvedBy: actorUid,
+        approvedAt: now,
         createdAt: now,
         updatedAt: now,
         createdBy: actorUid,
@@ -192,7 +276,7 @@ export const firebaseBackend: PortalBackend = {
         updatedAt: new Date().toISOString(),
       };
 
-      await updateDoc(doc(db, COLLECTIONS.users, uid), {
+      const updatePayload: Record<string, unknown> = {
         nome: updated.nome,
         matricula: updated.matricula,
         cargo: updated.cargo,
@@ -201,7 +285,14 @@ export const firebaseBackend: PortalBackend = {
         disabledTools: updated.disabledTools,
         active: updated.active,
         updatedAt: updated.updatedAt,
-      });
+      };
+
+      if (updated.serverType) updatePayload.serverType = updated.serverType;
+      if (updated.approvalStatus) updatePayload.approvalStatus = updated.approvalStatus;
+      if (updated.approvedBy) updatePayload.approvedBy = updated.approvedBy;
+      if (updated.approvedAt) updatePayload.approvedAt = updated.approvedAt;
+
+      await updateDoc(doc(db, COLLECTIONS.users, uid), updatePayload);
 
       return updated;
     },

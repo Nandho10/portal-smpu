@@ -27,16 +27,24 @@ export function getFirebaseServices(): { app: FirebaseApp; auth: Auth; db: Fires
 }
 
 /**
- * Instância secundária isolada para permitir que um Administrador cadastre
- * novos servidores no Firebase Auth sem encerrar sua própria sessão ativa.
+ * Instância secundária isolada para permitir operações de Auth + Firestore
+ * (ex.: provisionamento pelo Diretor ou autocadastro pendente) sem interferir
+ * na sessão principal ou disparar race conditions em onAuthStateChanged.
  */
-export async function withSecondaryAuth<T>(callback: (auth: Auth) => Promise<T>): Promise<T> {
-  const secondaryName = `smpu-admin-provision-${Date.now()}`;
+export async function withSecondaryFirebase<T>(
+  callback: (services: { auth: Auth; db: Firestore }) => Promise<T>
+): Promise<T> {
+  const secondaryName = `smpu-secondary-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const secondaryApp = initializeApp(FIREBASE_ENV, secondaryName);
   const secondaryAuth = getAuth(secondaryApp);
+  const secondaryDb = getFirestore(secondaryApp);
   try {
-    return await callback(secondaryAuth);
+    return await callback({ auth: secondaryAuth, db: secondaryDb });
   } finally {
     await deleteApp(secondaryApp).catch(() => {});
   }
+}
+
+export async function withSecondaryAuth<T>(callback: (auth: Auth) => Promise<T>): Promise<T> {
+  return withSecondaryFirebase(({ auth }) => callback(auth));
 }

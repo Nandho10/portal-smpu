@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   KeyRound,
@@ -11,25 +12,50 @@ import {
   Lock,
   Mail,
   ShieldCheck,
+  User,
   UserCheck,
+  UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../../core/auth/AuthContext';
+import { SERVER_TYPE_LABELS, type ServerType } from '../../core/types';
 import type { LocalUserRecord } from '../../core/repositories/local/seedData';
 
+type AuthMode = 'login' | 'register' | 'reset';
+
+const SERVER_TYPE_OPTIONS: { value: ServerType; label: string; hint: string }[] = [
+  { value: 'cadastrador', label: SERVER_TYPE_LABELS.cadastrador, hint: 'Cadastro territorial / CIM' },
+  { value: 'estagiario', label: SERVER_TYPE_LABELS.estagiario, hint: 'Apoio técnico e operacional' },
+  {
+    value: 'frente_de_trabalho',
+    label: SERVER_TYPE_LABELS.frente_de_trabalho,
+    hint: 'Apoio de campo e rotina',
+  },
+  { value: 'diretor', label: SERVER_TYPE_LABELS.diretor, hint: 'Diretoria e coordenação' },
+];
+
 export const LoginPage: React.FC = () => {
-  const { user, signIn, sendPasswordReset, provider } = useAuth();
+  const { user, signIn, register, sendPasswordReset, provider } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const fromPath = (location.state as { from?: string } | null)?.from || '/';
 
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [serverType, setServerType] = useState<ServerType>('cadastrador');
   const [showPassword, setShowPassword] = useState(false);
-  const [resetMode, setResetMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [demoUsers, setDemoUsers] = useState<LocalUserRecord[]>([]);
+
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setErrorMessage('');
+    setSuccessMessage('');
+  };
 
   useEffect(() => {
     if (provider !== 'local') return;
@@ -67,7 +93,7 @@ export const LoginPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (resetMode) {
+    if (mode === 'reset') {
       if (!email.trim()) return;
       setErrorMessage('');
       setSuccessMessage('');
@@ -82,6 +108,51 @@ export const LoginPage: React.FC = () => {
       } catch (err) {
         setErrorMessage(
           err instanceof Error ? err.message : 'Não foi possível enviar a recuperação de senha.'
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (mode === 'register') {
+      setErrorMessage('');
+      setSuccessMessage('');
+      if (!nome.trim()) {
+        setErrorMessage('Informe seu nome completo.');
+        return;
+      }
+      if (!email.trim()) {
+        setErrorMessage('Informe seu e-mail de preferência.');
+        return;
+      }
+      if (password.length < 6) {
+        setErrorMessage('A senha deve possuir no mínimo 6 caracteres.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMessage('A confirmação de senha não coincide.');
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        await register({
+          nome: nome.trim(),
+          email: email.trim(),
+          password,
+          serverType,
+        });
+        setPassword('');
+        setConfirmPassword('');
+        setNome('');
+        setMode('login');
+        setSuccessMessage(
+          'Solicitação de cadastro enviada com sucesso! Seu acesso será liberado assim que o Diretor aprovar seu cadastro e definir seu nível de acesso.'
+        );
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Não foi possível concluir a solicitação de cadastro.'
         );
       } finally {
         setSubmitting(false);
@@ -202,12 +273,54 @@ export const LoginPage: React.FC = () => {
             </div>
             <div className="h-px w-24 bg-slate-200 my-4" aria-hidden="true" />
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-              Entrar no Portal SMPU
+              {mode === 'register'
+                ? 'Solicitar Cadastro de Servidor'
+                : mode === 'reset'
+                  ? 'Recuperar Senha'
+                  : 'Entrar no Portal SMPU'}
             </h1>
             <p className="text-sm text-slate-600 mt-1">
-              Informe suas credenciais institucionais para acessar seus departamentos.
+              {mode === 'register'
+                ? 'Cadastre seu e-mail de preferência e sua senha. O acesso será liberado após aceite do Diretor.'
+                : mode === 'reset'
+                  ? 'Informe o e-mail cadastrado para receber as instruções de redefinição.'
+                  : 'Informe seu e-mail e senha cadastrados para acessar seus departamentos.'}
             </p>
           </div>
+
+          {mode !== 'reset' && (
+            <div
+              role="group"
+              aria-label="Modo de acesso"
+              className="mb-5 grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200"
+            >
+              <button
+                type="button"
+                aria-pressed={mode === 'login'}
+                onClick={() => switchMode('login')}
+                className={`min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-white text-brand-dark shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Já tenho acesso
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === 'register'}
+                onClick={() => switchMode('register')}
+                className={`min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                  mode === 'register'
+                    ? 'bg-white text-brand-dark shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <UserPlus size={14} aria-hidden="true" />
+                <span>Criar cadastro</span>
+              </button>
+            </div>
+          )}
 
           {successMessage && (
             <div
@@ -235,12 +348,39 @@ export const LoginPage: React.FC = () => {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === 'register' && (
+              <div>
+                <label
+                  htmlFor="register-name"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5"
+                >
+                  Nome Completo *
+                </label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500 pointer-events-none">
+                    <User size={17} aria-hidden="true" />
+                  </span>
+                  <input
+                    id="register-name"
+                    type="text"
+                    autoComplete="name"
+                    required
+                    maxLength={150}
+                    value={nome}
+                    onChange={(e) => setNome(e.target.value)}
+                    placeholder="Seu nome completo"
+                    className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
+                  />
+                </div>
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="login-email"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5"
               >
-                E-mail Institucional
+                {mode === 'register' ? 'E-mail de Preferência *' : 'E-mail'}
               </label>
               <div className="relative">
                 <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
@@ -253,32 +393,66 @@ export const LoginPage: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="servidor@itaquaquecetuba.sp.gov.br"
+                  placeholder="seu.email@exemplo.com"
                   className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
                 />
               </div>
             </div>
 
-            {!resetMode && (
+            {mode === 'register' && (
+              <fieldset>
+                <legend className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                  Tipo de Servidor *
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {SERVER_TYPE_OPTIONS.map((opt) => {
+                    const selected = serverType === opt.value;
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`flex items-start gap-2.5 min-h-[48px] p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-blue-50/80 border-brand-primary text-brand-dark shadow-2xs'
+                            : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="serverType"
+                          value={opt.value}
+                          checked={selected}
+                          onChange={() => setServerType(opt.value)}
+                          className="mt-0.5 w-4 h-4 accent-brand-primary shrink-0"
+                        />
+                        <span className="leading-tight min-w-0">
+                          <span className="block text-xs font-extrabold">{opt.label}</span>
+                          <span className="block text-[11px] text-slate-600 mt-0.5">{opt.hint}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+
+            {mode !== 'reset' && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label
                     htmlFor="login-password"
                     className="block text-xs font-bold uppercase tracking-wider text-slate-700"
                   >
-                    Senha
+                    {mode === 'register' ? 'Crie sua Senha *' : 'Senha'}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetMode(true);
-                      setErrorMessage('');
-                      setSuccessMessage('');
-                    }}
-                    className="inline-flex items-center min-h-[28px] px-1 rounded text-xs font-semibold text-brand-primary hover:text-brand-dark transition-colors cursor-pointer"
-                  >
-                    Esqueci minha senha
-                  </button>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode('reset')}
+                      className="inline-flex items-center min-h-[28px] px-1 rounded text-xs font-semibold text-brand-primary hover:text-brand-dark transition-colors cursor-pointer"
+                    >
+                      Esqueci minha senha
+                    </button>
+                  )}
                 </div>
                 <div className="relative">
                   <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500 pointer-events-none">
@@ -287,11 +461,12 @@ export const LoginPage: React.FC = () => {
                   <input
                     id="login-password"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                     required
+                    minLength={mode === 'register' ? 6 : undefined}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Digite sua senha"
+                    placeholder={mode === 'register' ? 'Mínimo 6 caracteres' : 'Digite sua senha'}
                     className="w-full min-h-[44px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
                   />
                   <button
@@ -306,6 +481,43 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
+            {mode === 'register' && (
+              <>
+                <div>
+                  <label
+                    htmlFor="register-confirm-password"
+                    className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5"
+                  >
+                    Confirmar Senha *
+                  </label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500 pointer-events-none">
+                      <Lock size={17} aria-hidden="true" />
+                    </span>
+                    <input
+                      id="register-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Repita a senha cadastrada"
+                      className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2">
+                  <Clock size={15} className="text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    O acesso ao portal fica condicionado ao aceite do <strong>Diretor</strong>, que
+                    definirá seu nível de permissão e departamento(s).
+                  </span>
+                </div>
+              </>
+            )}
+
             <button
               type="submit"
               disabled={submitting}
@@ -314,25 +526,32 @@ export const LoginPage: React.FC = () => {
               {submitting ? (
                 <>
                   <Loader2 size={17} className="animate-spin" aria-hidden="true" />
-                  <span>{resetMode ? 'Enviando...' : 'Autenticando...'}</span>
+                  <span>
+                    {mode === 'reset'
+                      ? 'Enviando...'
+                      : mode === 'register'
+                        ? 'Enviando solicitação...'
+                        : 'Autenticando...'}
+                  </span>
+                </>
+              ) : mode === 'register' ? (
+                <>
+                  <UserPlus size={17} aria-hidden="true" />
+                  <span>Solicitar Cadastro</span>
                 </>
               ) : (
                 <>
                   <KeyRound size={17} aria-hidden="true" />
-                  <span>{resetMode ? 'Enviar link de recuperação' : 'Acessar Portal'}</span>
+                  <span>{mode === 'reset' ? 'Enviar link de recuperação' : 'Acessar Portal'}</span>
                 </>
               )}
             </button>
 
-            {resetMode && (
+            {mode === 'reset' && (
               <button
                 type="button"
-                onClick={() => {
-                  setResetMode(false);
-                  setErrorMessage('');
-                  setSuccessMessage('');
-                }}
-                className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                onClick={() => switchMode('login')}
+                className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <ArrowLeft size={14} aria-hidden="true" />
                 <span>Voltar para o login</span>
@@ -340,8 +559,8 @@ export const LoginPage: React.FC = () => {
             )}
           </form>
 
-          {/* Painel de Perfis de Teste — carregado dinamicamente APENAS em modo local */}
-          {provider === 'local' && demoUsers.length > 0 && (
+          {/* Painel de Perfis de Teste — carregado dinamicamente APENAS em modo local e login */}
+          {provider === 'local' && mode === 'login' && demoUsers.length > 0 && (
             <div className="mt-7 pt-6 border-t border-slate-200">
               <div className="flex items-center justify-between mb-2.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">

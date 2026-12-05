@@ -39,6 +39,7 @@ export const portalBackend: PortalBackend = {
       };
     },
     signIn: (email, password) => loadBackend().then((b) => b.auth.signIn(email, password)),
+    register: (input) => loadBackend().then((b) => b.auth.register(input)),
     signOut: () => loadBackend().then((b) => b.auth.signOut()),
     sendPasswordReset: (email) => loadBackend().then((b) => b.auth.sendPasswordReset(email)),
     changePassword: (currentPassword, newPassword) =>

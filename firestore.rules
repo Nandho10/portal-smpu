@@ -15,20 +15,38 @@ rules_version = '2';
 // Fields:
 //   - uid: string (required, immutable, 1..128 chars, == userId)
 //   - nome: string (required, 1..150 chars)
-//   - email: string (required, valid email, 5..254 chars)
+//   - email: string (required, valid email, 5..254 chars; on self-registration must match auth token email)
 //   - matricula: string | null (optional, 0..50 chars)
 //   - cargo: string | null (optional, 0..150 chars)
-//   - role: string (required, enum: 'admin' | 'gestor' | 'servidor')
-//   - departments: list<string> (required, 0..2 unique items, only 'decater' | 'degeo')
-//   - disabledTools: list<string> (required, 0..20 valid tool slugs/IDs, 1..64 chars each)
-//   - active: bool (required)
+//   - serverType: string | null (optional on admin/legacy docs, required on self-registration,
+//       enum: 'cadastrador' | 'estagiario' | 'frente_de_trabalho' | 'diretor')
+//   - role: string (required, enum: 'admin' | 'gestor' | 'servidor'; forced to 'servidor' on self-registration)
+//   - departments: list<string> (required, 0..2 unique items, only 'decater' | 'degeo'; forced to [] on self-registration)
+//   - disabledTools: list<string> (required, 0..20 valid tool slugs/IDs, 1..64 chars each; forced to [] on self-registration)
+//   - active: bool (required; forced to false on self-registration until approved by an active admin)
+//   - approvalStatus: string | null (optional for backward compatibility with legacy docs,
+//       forced to 'pending' on self-registration, enum: 'pending' | 'approved' | 'rejected')
+//   - approvedBy: string | null (optional, 1..128 chars, must be absent/null on self-registration;
+//       must equal acting admin UID when newly set/changed on update)
+//   - approvedAt: timestamp | ISO-8601 string | null (optional, must be absent/null on self-registration)
 //   - createdAt: timestamp | ISO-8601 string (required, immutable)
 //   - updatedAt: timestamp | ISO-8601 string (required)
 //   - createdBy: string (optional, immutable if present, 1..128 chars, == auth.uid on create)
 //
+// Self-Registration & Approval Flow:
+//   Authenticated municipal staff may self-register by creating ONLY their own
+//   `portal_users/{uid}` document locked to: active = false, approvalStatus = 'pending',
+//   role = 'servidor' (even when serverType == 'diretor'), departments = [],
+//   disabledTools = [], valid serverType, null/absent approvedBy & approvedAt,
+//   and email matching `request.auth.token.email`. Pending users can read ONLY
+//   their own document (blocked from reading colleagues, activities, or tools
+//   because `isActivePortalUser()` requires active == true) and cannot update or
+//   delete their own profile. Only an active Director (`role == 'admin'`) can
+//   approve, reject, activate, or assign roles/departments.
+//
 // Bootstrap Note (first admin):
-//   Because no non-admin can create `portal_users` documents, create the initial
-//   admin document directly in the Firebase Console or via Admin SDK with:
+//   Self-registration cannot grant admin privileges. Create the initial admin
+//   document directly in the Firebase Console or via Admin SDK with:
 //     uid = <Firebase Auth UID>, role = 'admin', active = true,
 //     departments = ['decater', 'degeo'], disabledTools = [],
 //     nome, email, createdAt, updatedAt.
@@ -254,6 +272,16 @@ service cloud.firestore {
       return role is string && role in ['admin', 'gestor', 'servidor'];
     }
 
+    function isValidServerType(serverType) {
+      return serverType is string &&
+             serverType in ['cadastrador', 'estagiario', 'frente_de_trabalho', 'diretor'];
+    }
+
+    function isValidApprovalStatus(status) {
+      return status is string &&
+             status in ['pending', 'approved', 'rejected'];
+    }
+
     function isValidActivityStatus(status) {
       return status is string &&
              status in ['pendente', 'em_andamento', 'concluida', 'arquivada'];
@@ -383,7 +411,8 @@ service cloud.firestore {
     function isValidPortalUser(data, userId) {
       return hasOnlyAllowedFields([
                'uid', 'nome', 'email', 'matricula', 'cargo',
-               'role', 'departments', 'disabledTools', 'active',
+               'serverType', 'role', 'departments', 'disabledTools', 'active',
+               'approvalStatus', 'approvedBy', 'approvedAt',
                'createdAt', 'updatedAt', 'createdBy'
              ]) &&
              hasRequiredFields([
@@ -396,13 +425,71 @@ service cloud.firestore {
              isValidEmail(data.email) &&
              isValidOptionalString(data, 'matricula', 50) &&
              isValidOptionalString(data, 'cargo', 150) &&
+             (!('serverType' in data) ||
+              data.serverType == null ||
+              isValidServerType(data.serverType)) &&
              isValidRole(data.role) &&
              isValidDepartmentsList(data.departments) &&
              isValidDisabledToolsList(data.disabledTools) &&
              data.active is bool &&
+             (!('approvalStatus' in data) ||
+              data.approvalStatus == null ||
+              isValidApprovalStatus(data.approvalStatus)) &&
+             (!('approvedBy' in data) ||
+              data.approvedBy == null ||
+              isNonEmptyString(data.approvedBy, 128)) &&
+             (!('approvedAt' in data) ||
+              data.approvedAt == null ||
+              isValidTimestampOrIsoDate(data.approvedAt)) &&
              isValidTimestampOrIsoDate(data.createdAt) &&
              isValidTimestampOrIsoDate(data.updatedAt) &&
              (!('createdBy' in data) || isNonEmptyString(data.createdBy, 128));
+    }
+
+    // Strict self-registration validator: authenticated municipal staff may
+    // create ONLY their own inactive, pending 'servidor' profile awaiting
+    // Director (admin) approval, preventing privilege escalation and spoofing.
+    function isValidSelfRegistration(data, userId) {
+      return isOwner(userId) &&
+             isValidPortalUser(data, userId) &&
+             data.active == false &&
+             data.approvalStatus == 'pending' &&
+             data.role == 'servidor' &&
+             data.departments is list &&
+             data.departments.size() == 0 &&
+             data.disabledTools is list &&
+             data.disabledTools.size() == 0 &&
+             'serverType' in data &&
+             isValidServerType(data.serverType) &&
+             (!('approvedBy' in data) || data.approvedBy == null) &&
+             (!('approvedAt' in data) || data.approvedAt == null) &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             data.email.lower() == request.auth.token.email.lower() &&
+             (!('createdBy' in data) || data.createdBy == request.auth.uid) &&
+             isRecentIfTimestamp(data.createdAt) &&
+             isRecentIfTimestamp(data.updatedAt);
+    }
+
+    // Ensures `approvedBy` matches the acting admin whenever newly set or
+    // changed to a non-null string, while preserving historical values on
+    // subsequent unrelated admin updates.
+    function isValidApprovedByOnUpdate() {
+      return !('approvedBy' in request.resource.data) ||
+             request.resource.data.approvedBy == null ||
+             (('approvedBy' in resource.data) &&
+              request.resource.data.approvedBy == resource.data.approvedBy) ||
+             request.resource.data.approvedBy == request.auth.uid;
+    }
+
+    // Ensures `approvedAt` is recent when newly set or changed to a Firestore
+    // timestamp, while preserving historical timestamps on unrelated updates.
+    function isValidApprovedAtOnUpdate() {
+      return !('approvedAt' in request.resource.data) ||
+             request.resource.data.approvedAt == null ||
+             (('approvedAt' in resource.data) &&
+              request.resource.data.approvedAt == resource.data.approvedAt) ||
+             isRecentIfTimestamp(request.resource.data.approvedAt);
     }
 
     function isValidPortalActivity(data) {
@@ -468,20 +555,33 @@ service cloud.firestore {
       // Active portal users can read colleagues for department selectors/filters.
       allow read: if isOwner(userId) || isActivePortalUser();
 
-      // Only active admins can create user profiles (prevents self-escalation).
-      allow create: if isAdmin() &&
-                       isValidPortalUser(request.resource.data, userId) &&
-                       (!('createdBy' in request.resource.data) ||
-                        request.resource.data.createdBy == request.auth.uid) &&
-                       isRecentIfTimestamp(request.resource.data.createdAt) &&
-                       isRecentIfTimestamp(request.resource.data.updatedAt);
+      // Active admins can provision user profiles, OR newly authenticated staff
+      // can self-register their own inactive, pending 'servidor' profile awaiting
+      // Director (admin) approval.
+      allow create: if (isAdmin() &&
+                        isValidPortalUser(request.resource.data, userId) &&
+                        (!('createdBy' in request.resource.data) ||
+                         request.resource.data.createdBy == request.auth.uid) &&
+                        (!('approvedBy' in request.resource.data) ||
+                         request.resource.data.approvedBy == null ||
+                         request.resource.data.approvedBy == request.auth.uid) &&
+                        (!('approvedAt' in request.resource.data) ||
+                         request.resource.data.approvedAt == null ||
+                         isRecentIfTimestamp(request.resource.data.approvedAt)) &&
+                        isRecentIfTimestamp(request.resource.data.createdAt) &&
+                        isRecentIfTimestamp(request.resource.data.updatedAt)) ||
+                       isValidSelfRegistration(request.resource.data, userId);
 
-      // Only active admins can update user profiles; immutable identity/audit
-      // fields are locked and admins cannot accidentally demote/deactivate themselves.
+      // Only active admins can update user profiles (including approving/rejecting
+      // pending self-registrations); immutable identity/audit fields are locked,
+      // `approvedBy` must equal the acting admin when newly set/changed, and admins
+      // cannot accidentally demote/deactivate themselves.
       allow update: if isAdmin() &&
                        isValidPortalUser(request.resource.data, userId) &&
                        uidNotModified() &&
                        areImmutableFieldsUnchanged(['uid', 'createdAt', 'createdBy']) &&
+                       isValidApprovedByOnUpdate() &&
+                       isValidApprovedAtOnUpdate() &&
                        isNotSelfDemotionOrDeactivation(userId) &&
                        isRecentIfTimestamp(request.resource.data.updatedAt);
 

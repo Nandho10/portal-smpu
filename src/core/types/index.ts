@@ -2,6 +2,10 @@ export type DepartmentId = 'decater' | 'degeo';
 
 export type UserRole = 'admin' | 'gestor' | 'servidor';
 
+export type ServerType = 'cadastrador' | 'estagiario' | 'frente_de_trabalho' | 'diretor';
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export type ActivityStatus = 'pendente' | 'em_andamento' | 'concluida' | 'arquivada';
 
 export type ToolIntegrationMode = 'internal' | 'embed' | 'external';
@@ -21,13 +25,24 @@ export interface UserProfile {
   email: string;
   matricula: string;
   cargo: string;
+  serverType?: ServerType;
   role: UserRole;
   departments: DepartmentId[];
   disabledTools: string[];
   active: boolean;
+  approvalStatus?: ApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
+}
+
+export interface SelfRegisterInput {
+  nome: string;
+  email: string;
+  password: string;
+  serverType: ServerType;
 }
 
 export interface CreateUserInput {
@@ -36,6 +51,7 @@ export interface CreateUserInput {
   password: string;
   matricula?: string;
   cargo?: string;
+  serverType?: ServerType;
   role: UserRole;
   departments: DepartmentId[];
   active?: boolean;
@@ -45,10 +61,14 @@ export interface UpdateUserInput {
   nome?: string;
   matricula?: string;
   cargo?: string;
+  serverType?: ServerType;
   role?: UserRole;
   departments?: DepartmentId[];
   disabledTools?: string[];
   active?: boolean;
+  approvalStatus?: ApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
 }
 
 export interface ExtraColumnDefinition {
@@ -142,8 +162,15 @@ export const ACTIVITY_STATUS_META: Record<
   },
 };
 
+export const SERVER_TYPE_LABELS: Record<ServerType, string> = {
+  cadastrador: 'Cadastrador',
+  estagiario: 'Estagiário',
+  frente_de_trabalho: 'Frente de Trabalho',
+  diretor: 'Diretor',
+};
+
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
-  admin: 'Administrador',
+  admin: 'Diretor / Administrador',
   gestor: 'Gestor Departamental',
   servidor: 'Servidor Técnico',
 };

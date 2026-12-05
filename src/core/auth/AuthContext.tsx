@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { portalBackend } from '../repositories';
-import type { UserProfile } from '../types';
+import type { SelfRegisterInput, UserProfile } from '../types';
 
 interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
   provider: 'firebase' | 'local';
   signIn: (email: string, password: string) => Promise<UserProfile>;
+  register: (input: SelfRegisterInput) => Promise<void>;
   signOut: () => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -32,6 +33,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return profile;
   };
 
+  const register = async (input: SelfRegisterInput) => {
+    await portalBackend.auth.register(input);
+  };
+
   const signOut = async () => {
     await portalBackend.auth.signOut();
     setUser(null);
@@ -52,6 +57,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         provider: portalBackend.provider,
         signIn,
+        register,
         signOut,
         sendPasswordReset,
         changePassword,

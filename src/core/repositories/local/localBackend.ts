@@ -1,11 +1,13 @@
-import type {
-  ActivityInput,
-  ActivityRecord,
-  CreateUserInput,
-  DepartmentId,
-  ToolDefinition,
-  UpdateUserInput,
-  UserProfile,
+import {
+  SERVER_TYPE_LABELS,
+  type ActivityInput,
+  type ActivityRecord,
+  type CreateUserInput,
+  type DepartmentId,
+  type SelfRegisterInput,
+  type ToolDefinition,
+  type UpdateUserInput,
+  type UserProfile,
 } from '../../types';
 import type { PortalBackend } from '../interfaces';
 import { DEMO_ACTIVITIES_SEED, DEMO_USERS_SEED, type LocalUserRecord } from './seedData';
@@ -98,13 +100,66 @@ export const localBackend: PortalBackend = {
       }
 
       if (!match.active) {
-        throw new Error('Seu usuário está desativado. Contate o administrador da SMPU.');
+        if (match.approvalStatus === 'pending') {
+          throw new Error(
+            'Seu cadastro ainda está aguardando aprovação do Diretor. Assim que for aprovado, seu acesso será liberado.'
+          );
+        }
+        if (match.approvalStatus === 'rejected') {
+          throw new Error(
+            'Sua solicitação de cadastro não foi aprovada. Contate a diretoria da SMPU para mais informações.'
+          );
+        }
+        throw new Error('Seu usuário está desativado. Contate o diretor ou administrador da SMPU.');
       }
 
       localStorage.setItem(KEYS.sessionUid, match.uid);
       const profile = stripPassword(match);
       emitAuthChange(profile);
       return profile;
+    },
+
+    async register(input: SelfRegisterInput) {
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const trimmedName = input.nome.trim();
+      if (!trimmedName) {
+        throw new Error('Informe seu nome completo.');
+      }
+      if (!normalizedEmail) {
+        throw new Error('Informe um e-mail válido.');
+      }
+      if (input.password.length < 6) {
+        throw new Error('A senha deve possuir no mínimo 6 caracteres.');
+      }
+
+      const users = ensureUsers();
+      if (users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+        throw new Error(
+          'Este e-mail já possui cadastro. Caso ainda aguarde liberação, contate o Diretor ou utilize a opção de login.'
+        );
+      }
+
+      const now = new Date().toISOString();
+      const uid = generateId('usr');
+      const record: LocalUserRecord = {
+        uid,
+        nome: trimmedName,
+        email: normalizedEmail,
+        password: input.password,
+        matricula: '',
+        cargo: SERVER_TYPE_LABELS[input.serverType],
+        serverType: input.serverType,
+        role: 'servidor',
+        departments: [],
+        disabledTools: [],
+        active: false,
+        approvalStatus: 'pending',
+        createdAt: now,
+        updatedAt: now,
+        createdBy: uid,
+      };
+
+      writeJson(KEYS.users, [...users, record]);
     },
 
     async signOut() {
@@ -174,11 +229,17 @@ export const localBackend: PortalBackend = {
         email: normalizedEmail,
         password: input.password,
         matricula: input.matricula?.trim() || '',
-        cargo: input.cargo?.trim() || '',
+        cargo:
+          input.cargo?.trim() ||
+          (input.serverType ? SERVER_TYPE_LABELS[input.serverType] : ''),
+        ...(input.serverType ? { serverType: input.serverType } : {}),
         role: input.role,
         departments,
         disabledTools: [],
         active: input.active ?? true,
+        approvalStatus: 'approved',
+        approvedBy: actorUid,
+        approvedAt: now,
         createdAt: now,
         updatedAt: now,
         createdBy: actorUid,
