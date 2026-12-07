@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Download,
   Folder,
+  FolderOpen,
   FolderPlus,
   HardDrive,
   Info,
@@ -12,6 +14,7 @@ import {
   Network,
   Plus,
   Search,
+  Sparkles,
   Terminal,
   Trash2,
   X,
@@ -30,6 +33,7 @@ interface FolderShortcut {
   custom?: boolean;
 }
 
+const PROTOCOL_SCHEME = 'smpu-pasta';
 const STORAGE_SHORTCUTS_KEY = 'portal_smpu_decater_network_shortcuts_v2';
 
 const DEFAULT_SHORTCUTS: FolderShortcut[] = [
@@ -53,15 +57,121 @@ const DEFAULT_SHORTCUTS: FolderShortcut[] = [
   },
 ];
 
+function extractRelativeSubpath(root: string, rawSubpath: string): string {
+  const cleanRoot = root.replace(/[\\/]+$/, '');
+  const trimmed = rawSubpath.trim();
+  if (!trimmed) return '';
+  if (trimmed.toLowerCase().startsWith(cleanRoot.toLowerCase())) {
+    return trimmed
+      .slice(cleanRoot.length)
+      .replace(/^[\\/]+|[\\/]+$/g, '')
+      .replace(/\//g, '\\');
+  }
+  return trimmed.replace(/^[\\/]+|[\\/]+$/g, '').replace(/\//g, '\\');
+}
+
 function buildFullUnc(root: string, subpath: string): string {
   const cleanRoot = root.replace(/[\\/]+$/, '');
-  const cleanSub = subpath.trim().replace(/^[\\/]+|[\\/]+$/g, '').replace(/\//g, '\\');
-  if (!cleanSub) return cleanRoot;
-  // Se o usuário colou um caminho UNC completo começando com \\, usa direto
-  if (subpath.trim().startsWith('\\\\')) {
-    return subpath.trim().replace(/[\\/]+$/, '');
+  const trimmed = subpath.trim();
+  if (!trimmed) return cleanRoot;
+  if (trimmed.startsWith('\\\\')) {
+    return trimmed.replace(/[\\/]+$/, '');
   }
+  const cleanSub = trimmed.replace(/^[\\/]+|[\\/]+$/g, '').replace(/\//g, '\\');
   return `${cleanRoot}\\${cleanSub}`;
+}
+
+function buildProtocolHref(root: string, subpath: string): string {
+  const rel = extractRelativeSubpath(root, subpath);
+  if (!rel) return `${PROTOCOL_SCHEME}://root`;
+  const encoded = rel
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return `${PROTOCOL_SCHEME}://${encoded}`;
+}
+
+function buildHandlerPowerShellScript(uncRoot: string): string {
+  const safeRoot = uncRoot.replace(/[\\/]+$/, '');
+  return [
+    'param([string]$Uri)',
+    `$Root = "${safeRoot}"`,
+    'if (-not $Uri) {',
+    '  Start-Process -FilePath "explorer.exe" -ArgumentList (\'"\' + $Root + \'"\')',
+    '  exit 0',
+    '}',
+    `$raw = ($Uri -replace '^${PROTOCOL_SCHEME}://', '').TrimEnd('/')`,
+    'if (-not $raw -or $raw -ieq "root") {',
+    '  Start-Process -FilePath "explorer.exe" -ArgumentList (\'"\' + $Root + \'"\')',
+    '  exit 0',
+    '}',
+    '$decoded = [System.Uri]::UnescapeDataString($raw).Replace("/", "\\").Trim("\\")',
+    'if ($decoded.Contains("..") -or $decoded.Contains(":") -or $decoded.StartsWith("\\\\") -or ($decoded -match \'[&|;<>`$"\'\'\\r\\n]\')) {',
+    '  exit 1',
+    '}',
+    '$target = Join-Path -Path $Root -ChildPath $decoded',
+    'Start-Process -FilePath "explorer.exe" -ArgumentList (\'"\' + $target + \'"\')',
+    '',
+  ].join('\r\n');
+}
+
+function encodeBase64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  bytes.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary);
+}
+
+/**
+ * Gera o script instalador .cmd (sem exigir administrador — instala em HKCU)
+ * que registra o protocolo smpu-pasta:// travado exclusivamente na raiz UNC.
+ */
+function generateWindowsInstallerCmd(uncRoot: string): string {
+  const safeRoot = uncRoot.replace(/[\\/]+$/, '');
+  const psScriptBase64 = encodeBase64Utf8(buildHandlerPowerShellScript(safeRoot));
+  const lines = [
+    '@echo off',
+    'setlocal',
+    'title Ativador 1-Clique - Servidor de Arquivos DECATER (Portal SMPU)',
+    'echo ====================================================================',
+    'echo   Portal SMPU - Ativador de Abertura em 1 Clique (Servidor DECATER)',
+    'echo ====================================================================',
+    'echo.',
+    'set "APP_DIR=%LOCALAPPDATA%\\PortalSMPU"',
+    'if not exist "%APP_DIR%" mkdir "%APP_DIR%"',
+    'set "PS_SCRIPT=%APP_DIR%\\abrir-pasta.ps1"',
+    '',
+    'echo Instalando manipulador seguro em "%PS_SCRIPT%"...',
+    `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$b=[Convert]::FromBase64String('${psScriptBase64}'); [IO.File]::WriteAllBytes('%PS_SCRIPT%', $b)"`,
+    'if errorlevel 1 (',
+    '  echo [ERRO] Falha ao gravar o script em "%PS_SCRIPT%".',
+    '  pause',
+    '  exit /b 1',
+    ')',
+    '',
+    'echo Registrando protocolo smpu-pasta:// no perfil do usuario atual...',
+    `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}" /ve /d "URL:Portal SMPU Pasta DECATER" /f >nul`,
+    `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}" /v "URL Protocol" /d "" /f >nul`,
+    `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}\\DefaultIcon" /ve /d "explorer.exe,0" /f >nul`,
+    `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" /ve /d "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \\"%PS_SCRIPT%\\" \\"%%1\\"" /f >nul`,
+    '',
+    'echo.',
+    'echo [OK] Abertura em 1 clique ativada com sucesso neste computador!',
+    `echo Raiz autorizada: ${safeRoot}`,
+    'echo Agora volte ao Portal SMPU e clique em "Abrir Pasta (1 clique)".',
+    'echo.',
+    'pause',
+  ];
+  return lines.join('\r\n');
+}
+
+function generatePowerShellOneLiner(uncRoot: string): string {
+  const safeRoot = uncRoot.replace(/[\\/]+$/, '');
+  const psScriptBase64 = encodeBase64Utf8(buildHandlerPowerShellScript(safeRoot));
+  return `$d="$env:LOCALAPPDATA\\PortalSMPU"; New-Item -ItemType Directory -Force $d | Out-Null; $p="$d\\abrir-pasta.ps1"; [IO.File]::WriteAllBytes($p,[Convert]::FromBase64String('${psScriptBase64}')); New-Item -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" -Force | Out-Null; Set-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}" -Name '(default)' -Value 'URL:Portal SMPU Pasta DECATER'; New-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}" -Name 'URL Protocol' -Value '' -Force | Out-Null; Set-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" -Name '(default)' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \`"$p\`" \`"%1\`""; Write-Host "Ativado com sucesso!" -ForegroundColor Green`;
 }
 
 function loadCustomShortcuts(): FolderShortcut[] {
@@ -93,6 +203,7 @@ export const FileExplorerPage: React.FC = () => {
   const [filterText, setFilterText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [driveLetter, setDriveLetter] = useState('Z:');
+  const [showActivatorHelp, setShowActivatorHelp] = useState(false);
 
   // Formulário para adicionar novo atalho de subpasta
   const [showAddForm, setShowAddForm] = useState(false);
@@ -117,8 +228,21 @@ export const FileExplorerPage: React.FC = () => {
         setCopiedId((curr) => (curr === id ? null : curr));
       }, 2400);
     } catch {
-      window.prompt('Copie o caminho de rede abaixo (Ctrl + C):', text);
+      window.prompt('Copie o texto abaixo (Ctrl + C):', text);
     }
+  };
+
+  const handleDownloadInstaller = () => {
+    const content = generateWindowsInstallerCmd(DEFAULT_FILE_SERVER_UNC);
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'Ativar-Abertura-1Clique-DECATER.cmd';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
   const handleAddShortcut = (e: React.FormEvent) => {
@@ -156,6 +280,7 @@ export const FileExplorerPage: React.FC = () => {
   }, [shortcuts, filterText]);
 
   const mapCommand = `net use ${driveLetter} "${DEFAULT_FILE_SERVER_UNC}" /persistent:yes`;
+  const psOneLiner = useMemo(() => generatePowerShellOneLiner(DEFAULT_FILE_SERVER_UNC), []);
 
   if (filesTool && !canAccessTool(user, filesTool)) {
     return (
@@ -194,8 +319,10 @@ export const FileExplorerPage: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
-                Acesso centralizado à pasta compartilhada do setor (arquivos <code className="font-mono text-[11px]">.dwg</code>,{' '}
-                <code className="font-mono text-[11px]">.pdf</code>, <code className="font-mono text-[11px]">.xls</code>,{' '}
+                Acesso centralizado à pasta compartilhada do setor (arquivos{' '}
+                <code className="font-mono text-[11px]">.dwg</code>,{' '}
+                <code className="font-mono text-[11px]">.pdf</code>,{' '}
+                <code className="font-mono text-[11px]">.xls</code>,{' '}
                 <code className="font-mono text-[11px]">.doc</code>, imagens e vetores).
               </p>
             </div>
@@ -210,8 +337,8 @@ export const FileExplorerPage: React.FC = () => {
           </Link>
         </div>
 
-        {/* Caixa de Caminho Principal + Botão 1 Clique */}
-        <div className="mt-5 rounded-2xl bg-slate-900 text-white p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        {/* Caixa de Caminho Principal + Botões Abrir (1 clique) e Copiar */}
+        <div className="mt-5 rounded-2xl bg-slate-900 text-white p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-brand-sky">
               Endereço na Rede Local (SMB)
@@ -221,69 +348,113 @@ export const FileExplorerPage: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleCopy(DEFAULT_FILE_SERVER_UNC, '__main_unc__')}
-            className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-extrabold transition-colors shrink-0 cursor-pointer ${
-              copiedId === '__main_unc__'
-                ? 'bg-emerald-500 text-white'
-                : 'bg-white text-slate-900 hover:bg-blue-50'
-            }`}
-          >
-            {copiedId === '__main_unc__' ? (
-              <>
-                <Check size={16} aria-hidden="true" />
-                <span>Caminho Copiado!</span>
-              </>
-            ) : (
-              <>
-                <Copy size={16} aria-hidden="true" />
-                <span>Copiar Caminho (1 clique)</span>
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <a
+              href={buildProtocolHref(DEFAULT_FILE_SERVER_UNC, '')}
+              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-5 py-2.5 rounded-xl bg-brand-primary hover:bg-blue-500 text-white text-xs font-extrabold transition-colors"
+            >
+              <FolderOpen size={16} aria-hidden="true" />
+              <span>Abrir Pasta (1 clique)</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => handleCopy(DEFAULT_FILE_SERVER_UNC, '__main_unc__')}
+              className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                copiedId === '__main_unc__'
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-white/12 hover:bg-white/20 text-white border border-white/20'
+              }`}
+            >
+              {copiedId === '__main_unc__' ? (
+                <>
+                  <Check size={15} aria-hidden="true" />
+                  <span>Copiado!</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={15} aria-hidden="true" />
+                  <span>Copiar Caminho</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
-        {/* Passo a passo rápido de 3 passos */}
-        <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-start gap-3">
-            <span className="w-6 h-6 rounded-full bg-brand-dark text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-              1
-            </span>
-            <div>
-              <p className="text-xs font-extrabold text-slate-900">Copie o caminho</p>
-              <p className="text-[11px] text-slate-600 mt-0.5">
-                Clique em <strong>Copiar Caminho</strong> acima ou em qualquer subpasta abaixo.
-              </p>
+        {/* Faixa de Ativação do Modo 1-Clique (1 única vez por PC) */}
+        <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-brand-dark text-white flex items-center justify-center shrink-0 mt-0.5">
+                <Sparkles size={15} aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">
+                  Primeiro uso do botão &ldquo;Abrir Pasta (1 clique)&rdquo; neste computador?
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  Execute o mini-ativador <strong>uma única vez</strong> no seu Windows (não precisa ser
+                  administrador). Depois disso, qualquer clique abre a pasta direto no Explorador do Windows.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              <button
+                type="button"
+                onClick={handleDownloadInstaller}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+              >
+                <Download size={14} aria-hidden="true" />
+                <span>Baixar Ativador 1-Clique (.cmd)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowActivatorHelp((v) => !v)}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-blue-300 bg-white hover:bg-blue-50 text-brand-dark text-xs font-bold cursor-pointer"
+              >
+                <Terminal size={13} aria-hidden="true" />
+                <span>{showActivatorHelp ? 'Ocultar PowerShell' : 'Via PowerShell'}</span>
+              </button>
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-start gap-3">
-            <span className="w-6 h-6 rounded-full bg-brand-dark text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-              2
-            </span>
-            <div>
-              <p className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                <Keyboard size={13} className="text-brand-primary" aria-hidden="true" />
-                <span>Pressione Win + R</span>
+          {showActivatorHelp && (
+            <div className="mt-3 pt-3 border-t border-blue-200/80 space-y-2">
+              <p className="text-[11px] text-slate-700">
+                Caso o navegador ou antivírus bloqueie o download do arquivo <code>.cmd</code>, abra o{' '}
+                <strong>PowerShell</strong> (menu Iniciar → PowerShell), cole o comando abaixo e aperte{' '}
+                <strong>Enter</strong>:
               </p>
-              <p className="text-[11px] text-slate-600 mt-0.5">
-                No teclado, segure a tecla <strong>Windows</strong> e aperte <strong>R</strong> (abre o Executar).
-              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <code className="flex-1 text-[10px] font-mono bg-white border border-blue-200 rounded-lg px-2.5 py-2 text-slate-800 max-h-20 overflow-y-auto break-all">
+                  {psOneLiner}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(psOneLiner, '__ps_activator__')}
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer ${
+                    copiedId === '__ps_activator__'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-brand-dark hover:bg-brand-darker text-white'
+                  }`}
+                >
+                  {copiedId === '__ps_activator__' ? (
+                    <>
+                      <Check size={14} aria-hidden="true" />
+                      <span>Copiado!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" />
+                      <span>Copiar Comando</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-start gap-3">
-            <span className="w-6 h-6 rounded-full bg-brand-dark text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-              3
-            </span>
-            <div>
-              <p className="text-xs font-extrabold text-slate-900">Cole e aperte Enter</p>
-              <p className="text-[11px] text-slate-600 mt-0.5">
-                Aperte <strong>Ctrl + V</strong> e <strong>Enter</strong> — a pasta abre direto no Explorador do Windows.
-              </p>
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
@@ -295,7 +466,7 @@ export const FileExplorerPage: React.FC = () => {
               Atalhos Rápidos de Subpastas
             </h3>
             <p className="text-xs text-slate-600 mt-0.5">
-              Copie o endereço direto das pastas mais usadas ou salve seus próprios atalhos neste navegador.
+              Abra diretamente no Explorador do Windows com 1 clique ou copie o caminho das pastas mais usadas.
             </p>
           </div>
 
@@ -362,7 +533,7 @@ export const FileExplorerPage: React.FC = () => {
                 <input
                   id="sc-subpath"
                   type="text"
-                  placeholder="Ex.: Mapas\2026 ou \\DESKTOP-D94HCC9\Servidor-DECATER\Mapas"
+                  placeholder="Ex.: pl cartolina\2026 ou \\DESKTOP-D94HCC9\Servidor-DECATER\..."
                   value={newSubpath}
                   onChange={(e) => setNewSubpath(e.target.value)}
                   className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
@@ -398,9 +569,10 @@ export const FileExplorerPage: React.FC = () => {
         )}
 
         {/* Grade de Cards de Subpastas */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {filteredShortcuts.map((item) => {
             const fullPath = buildFullUnc(DEFAULT_FILE_SERVER_UNC, item.subpath);
+            const protocolHref = buildProtocolHref(DEFAULT_FILE_SERVER_UNC, item.subpath);
             const isCopied = copiedId === item.id;
 
             return (
@@ -435,27 +607,36 @@ export const FileExplorerPage: React.FC = () => {
                   <code className="block text-[11px] font-mono text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 break-all">
                     {fullPath}
                   </code>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(fullPath, item.id)}
-                    className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                      isCopied
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-brand-dark hover:bg-brand-darker text-white'
-                    }`}
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check size={14} aria-hidden="true" />
-                        <span>Copiado! Agora aperte Win + R → Ctrl + V → Enter</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={14} aria-hidden="true" />
-                        <span>Copiar Caminho</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <a
+                      href={protocolHref}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+                    >
+                      <FolderOpen size={14} aria-hidden="true" />
+                      <span>Abrir Pasta</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(fullPath, item.id)}
+                      className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                        isCopied
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check size={14} aria-hidden="true" />
+                          <span>Copiado!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={14} aria-hidden="true" />
+                          <span>Copiar</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -463,28 +644,27 @@ export const FileExplorerPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Guia para Mapear como Unidade de Rede (Z:\) */}
+      {/* Guia Rápido Alternativo (Sem Ativador) + Mapear Unidade de Rede (Z:\) */}
       <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
-              <Terminal size={19} aria-hidden="true" />
+              <Keyboard size={19} aria-hidden="true" />
             </div>
             <div>
               <h3 className="text-base font-extrabold text-slate-900">
-                Dica: Mapear como Unidade Fixa no Windows (ex.: {driveLetter})
+                Outras formas de acesso rápido (Win + R ou Unidade Fixa {driveLetter})
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                Faça uma única vez no seu computador para o servidor aparecer permanentemente em{' '}
-                <strong>Este Computador</strong> (ideal para abrir e salvar <code>.dwg</code> e{' '}
-                <code>.xls</code> diretamente).
+                Caso esteja em um computador sem o ativador 1-clique ou queira deixar o servidor fixo em{' '}
+                <strong>Este Computador</strong>.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 self-start sm:self-center">
             <label htmlFor="drive-letter" className="text-xs font-bold text-slate-600">
-              Letra:
+              Unidade:
             </label>
             <select
               id="drive-letter"
@@ -502,38 +682,34 @@ export const FileExplorerPage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Jeito visual pelo Explorador */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
             <p className="text-xs font-extrabold text-slate-900">
-              Pelo Explorador de Arquivos (Visual)
+              Abrir pelo Executar do Windows (sem instalar nada)
             </p>
             <ol className="text-xs text-slate-700 space-y-1.5 list-decimal list-inside leading-relaxed">
               <li>
-                Abra o <strong>Explorador de Arquivos</strong> (<kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px]">Win + E</kbd>) e clique em <strong>Este Computador</strong>.
+                Clique em <strong>Copiar</strong> no card da pasta desejada acima.
               </li>
               <li>
-                Clique em <strong>Mapear unidade de rede</strong> (no menu superior ou nos três pontinhos <code>•••</code>).
+                Pressione{' '}
+                <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px]">
+                  Win + R
+                </kbd>{' '}
+                no teclado.
               </li>
               <li>
-                Escolha a unidade <strong>{driveLetter}</strong> e cole o endereço{' '}
-                <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">
-                  {DEFAULT_FILE_SERVER_UNC}
-                </code>.
-              </li>
-              <li>
-                Marque <strong>Reconectar na entrada</strong> e clique em <strong>Concluir</strong>.
+                Aperte <strong>Ctrl + V</strong> e <strong>Enter</strong>.
               </li>
             </ol>
           </div>
 
-          {/* Jeito rápido por comando */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-3">
             <div className="space-y-2">
               <p className="text-xs font-extrabold text-slate-900">
-                Ou em 1 comando (Prompt / PowerShell)
+                Mapear como unidade fixa ({driveLetter}) em 1 comando
               </p>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Aperte <strong>Win + R</strong>, digite <code>cmd</code>, pressione Enter e cole o comando abaixo:
+                Aperte <strong>Win + R</strong>, digite <code>cmd</code>, pressione Enter e cole:
               </p>
               <code className="block text-[11px] font-mono text-slate-900 bg-white px-3 py-2 rounded-lg border border-slate-200 break-all">
                 {mapCommand}
@@ -567,10 +743,9 @@ export const FileExplorerPage: React.FC = () => {
         <div className="rounded-xl bg-blue-50/60 border border-blue-200/70 px-4 py-3 flex items-start gap-2.5 text-xs text-slate-700">
           <Info size={16} className="text-brand-primary shrink-0 mt-0.5" aria-hidden="true" />
           <p className="leading-relaxed">
-            <strong>Por que não abre direto ao clicar no link?</strong> Por segurança, todos os navegadores
-            (Chrome, Edge e Firefox) bloqueiam sites <code>https://</code> de abrir pastas da rede local diretamente.
-            Copiar o caminho com 1 clique ou mapear a unidade <strong>{driveLetter}</strong> mantém o acesso rápido e
-            totalmente seguro, sem precisar instalar nada no servidor.
+            <strong>Segurança do Ativador 1-Clique:</strong> o protocolo <code>smpu-pasta://</code> é
+            registrado apenas no perfil do usuário atual (<code>HKCU</code>) e bloqueia qualquer caminho fora
+            de <code>{DEFAULT_FILE_SERVER_UNC}</code>.
           </p>
         </div>
       </section>
