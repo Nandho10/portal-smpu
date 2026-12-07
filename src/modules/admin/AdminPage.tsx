@@ -39,7 +39,7 @@ import {
   type UserRole,
 } from '../../core/types';
 import { ConfirmDialog, Modal } from '../../shared/components/Modal';
-import { ToolIcon } from '../../shared/components/ToolIcon';
+import { ToolBrandBadge } from '../../shared/components/ToolIcon';
 import { isSafeToolTarget } from '../../shared/utils/safeUrl';
 
 type AdminTab = 'users' | 'tools';
@@ -1311,15 +1311,13 @@ export const AdminPage: React.FC = () => {
                 return (
                 <div
                   key={tool.id}
-                  className={`bg-white rounded-2xl border p-5 shadow-xs transition-opacity ${
+                  className={`group bg-white rounded-2xl border p-5 shadow-xs transition-all duration-300 hover:shadow-md ${
                     tool.enabled ? 'border-slate-200' : 'border-slate-200 opacity-65'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
-                        <ToolIcon name={tool.iconName} size={20} />
-                      </div>
+                      <ToolBrandBadge tool={tool} size="md" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">

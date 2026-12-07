@@ -1,0 +1,34 @@
+<!--
+  Favicon — a marca OFICIAL da Aprova (`icone_aprova_digitalRGB_Positivo`) sobre
+  o cartão escuro do rail.
+
+  Antes aqui morava o `AprovaMark` redesenhado à mão (AII-683); agora a aba mostra
+  a mesma logo que o rail mostra — o "A" com as duas barras ciano —, então aba e
+  topo da tela continuam sendo a mesma coisa. O componente React vive em
+  `src/components/aprova-logo.tsx`; este arquivo repete o desenho porque o browser
+  carrega o favicon antes de qualquer JS existir. Mexeu num, mexa no outro.
+
+  ── Por que tem fundo, ao contrário do favicon anterior ─────────────────────
+  O antigo era traço preto sobre transparente, e o preço era o tema escuro do
+  browser: preto sobre escuro some. A marca oficial tem preenchimento e um "A"
+  BRANCO, que sobre transparente teria o problema inverso. A saída é a mesma
+  superfície do rail (o token `rail-background`, #262626) num quadrado arredondado: o
+  ícone carrega o próprio fundo e fica legível em aba clara ou escura, e o raio é
+  a proporção do `rounded-xl` do card do rail (25% do lado).
+
+  ── viewBox ────────────────────────────────────────────────────────────────
+  Os polígonos são os do arquivo de marca, intocados (grid 530×530). O quadrado é
+  um recorte de 340 centrado em (265, 265): dá à logo ~78% da largura do ícone, em
+  vez dos 50% da folga original, que a 16px deixaria o "A" com 4px.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="95 95 340 340" width="32" height="32">
+  <rect x="95" y="95" width="340" height="340" rx="85" fill="#262626" />
+  <!-- o "A" -->
+  <polygon
+    fill="#ffffff"
+    points="285.46 189.62 244.54 189.62 190.7 340.38 221.93 340.38 229.12 320.03 229.12 320.03 244.88 274.89 262.85 221.93 267.15 221.93 280.56 261.43 280.56 261.43 301.85 322.75 308.07 340.38 339.3 340.38 285.46 189.62"
+  />
+  <!-- as duas barras que atravessam a cintura do "A" -->
+  <polygon fill="#00dae7" points="132.34 291.67 290.88 291.67 281.75 265 132.34 265 132.34 291.67" />
+  <polygon fill="#00dae7" points="396.37 291.67 321.71 291.67 312.38 265 396.37 265 396.37 291.67" />
+</svg>

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ExternalLink, Settings2 } from 'lucide-react';
 import type { ToolDefinition } from '../../core/types';
-import { ToolIcon } from './ToolIcon';
+import { resolveToolBrandVisual, ToolBrandBadge } from './ToolIcon';
 import { isSafeToolTarget } from '../utils/safeUrl';
 
 interface ToolCardProps {
@@ -26,14 +26,19 @@ export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = fa
   const hasTarget =
     Boolean(tool.routeOrUrl?.trim()) && isSafeToolTarget(tool.routeOrUrl, false);
   const internalPath = `/${activeDept}/ferramentas/${tool.slug}`;
+  const brandVisual = resolveToolBrandVisual(tool);
 
   return (
-    <article className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-brand-primary/40 transition-all flex flex-col justify-between p-6">
+    <article className="group relative overflow-hidden bg-white rounded-2xl border border-slate-200 shadow-xs transition-all duration-300 ease-out [@media(hover:hover)]:hover:-translate-y-1 hover:shadow-lg hover:border-brand-primary/35 flex flex-col justify-between p-6">
+      {/* Linha de Destaque Superior no Hover (mesma linguagem visual dos painéis do Hub) */}
+      <div
+        aria-hidden="true"
+        className={`absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r ${brandVisual.accentBarClass} opacity-0 group-hover:opacity-100 transition-opacity duration-300`}
+      />
+
       <div>
         <div className="flex items-start justify-between gap-3">
-          <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
-            <ToolIcon name={tool.iconName} size={23} />
-          </div>
+          <ToolBrandBadge tool={tool} size="lg" />
 
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
             <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold">
@@ -50,7 +55,9 @@ export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = fa
         <p className="mt-4 text-[11px] font-bold uppercase tracking-wider text-brand-primary">
           {tool.category}
         </p>
-        <h3 className="mt-1 text-base font-extrabold text-slate-900">{tool.name}</h3>
+        <h3 className="mt-1 text-base font-extrabold text-slate-900 group-hover:text-brand-dark transition-colors">
+          {tool.name}
+        </h3>
         <p className="mt-2 text-sm text-slate-600 leading-relaxed">{tool.description}</p>
       </div>
 
@@ -61,10 +68,14 @@ export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = fa
               href={tool.routeOrUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+              className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark group-hover:bg-brand-primary text-white text-xs font-bold shadow-xs transition-colors"
             >
               <span>Abrir Ferramenta</span>
-              <ExternalLink size={14} aria-hidden="true" />
+              <ExternalLink
+                size={14}
+                aria-hidden="true"
+                className="transition-transform duration-300 [@media(hover:hover)]:group-hover:translate-x-0.5 [@media(hover:hover)]:group-hover:-translate-y-0.5"
+              />
             </a>
           ) : (
             <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
@@ -74,10 +85,14 @@ export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = fa
         ) : (
           <Link
             to={internalPath}
-            className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+            className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark group-hover:bg-brand-primary text-white text-xs font-bold shadow-xs transition-colors"
           >
             <span>Abrir no Portal</span>
-            <ArrowRight size={14} aria-hidden="true" />
+            <ArrowRight
+              size={14}
+              aria-hidden="true"
+              className="transition-transform duration-300 [@media(hover:hover)]:group-hover:translate-x-1"
+            />
           </Link>
         )}
 
