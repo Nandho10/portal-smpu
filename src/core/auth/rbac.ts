@@ -1,4 +1,4 @@
-import type { ActivityRecord, DepartmentId, ToolDefinition, UserProfile } from '../types';
+import { getToolDepartments, type ActivityRecord, type DepartmentId, type ToolDefinition, type UserProfile } from '../types';
 
 export function isAdmin(user: UserProfile | null): boolean {
   return Boolean(user && user.active && user.role === 'admin');
@@ -21,7 +21,9 @@ export function canAccessDepartment(user: UserProfile | null, departmentId: Depa
 export function canAccessTool(user: UserProfile | null, tool: ToolDefinition): boolean {
   if (!user || !user.active) return false;
   if (!tool.enabled && user.role !== 'admin') return false;
-  if (!canAccessDepartment(user, tool.departmentId)) return false;
+  const toolDepts = getToolDepartments(tool);
+  if (toolDepts.length === 0) return false;
+  if (!toolDepts.some((dept) => canAccessDepartment(user, dept))) return false;
   if (user.disabledTools?.includes(tool.id)) return false;
   return true;
 }

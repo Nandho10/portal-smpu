@@ -27,6 +27,7 @@ import { useTools } from '../../core/registry/ToolsContext';
 import { portalBackend } from '../../core/repositories';
 import {
   SERVER_TYPE_LABELS,
+  getToolDepartments,
   USER_ROLE_LABELS,
   type CreateUserInput,
   type DepartmentId,
@@ -74,6 +75,7 @@ const EMPTY_USER_FORM: UserFormState = {
 interface ToolFormState {
   id?: string;
   departmentId: DepartmentId;
+  departments: DepartmentId[];
   slug: string;
   name: string;
   shortName: string;
@@ -88,6 +90,7 @@ interface ToolFormState {
 
 const EMPTY_TOOL_FORM: ToolFormState = {
   departmentId: 'decater',
+  departments: ['decater'],
   slug: '',
   name: '',
   shortName: '',
@@ -127,6 +130,7 @@ export const AdminPage: React.FC = () => {
   const [toolForm, setToolForm] = useState<ToolFormState>(EMPTY_TOOL_FORM);
   const [savingTool, setSavingTool] = useState(false);
   const [confirmDeleteToolId, setConfirmDeleteToolId] = useState<string | null>(null);
+  const [toolDeptFilter, setToolDeptFilter] = useState<'all' | DepartmentId>('all');
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -422,9 +426,11 @@ export const AdminPage: React.FC = () => {
   };
 
   const openEditTool = (tool: ToolDefinition) => {
+    const depts = getToolDepartments(tool);
     setToolForm({
       id: tool.id,
       departmentId: tool.departmentId,
+      departments: depts,
       slug: tool.slug,
       name: tool.name,
       shortName: tool.shortName,
@@ -438,6 +444,46 @@ export const AdminPage: React.FC = () => {
     });
     setToolModalOpen(true);
   };
+
+  const toggleToolFormDepartment = (dept: DepartmentId) => {
+    setToolForm((prev) => {
+      const exists = prev.departments.includes(dept);
+      const next = exists
+        ? prev.departments.filter((d) => d !== dept)
+        : [...prev.departments, dept];
+      return {
+        ...prev,
+        departments: next,
+        departmentId: prev.id ? prev.departmentId : (next[0] ?? prev.departmentId),
+      };
+    });
+  };
+
+  const handleToggleToolDepartment = async (tool: ToolDefinition, dept: DepartmentId) => {
+    const currentDepts = getToolDepartments(tool);
+    const exists = currentDepts.includes(dept);
+    const nextDepts = exists
+      ? currentDepts.filter((d) => d !== dept)
+      : [...currentDepts, dept];
+
+    try {
+      await upsertTool({
+        ...tool,
+        departments: nextDepts,
+      });
+      showToast(
+        'success',
+        `Ferramenta "${tool.shortName}" ${exists ? 'desabilitada' : 'habilitada'} no ${dept.toUpperCase()}.`
+      );
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Erro ao atualizar departamento da ferramenta.');
+    }
+  };
+
+  const filteredTools = useMemo(() => {
+    if (toolDeptFilter === 'all') return tools;
+    return tools.filter((t) => getToolDepartments(t).includes(toolDeptFilter));
+  }, [tools, toolDeptFilter]);
 
   const handleSaveTool = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -465,10 +511,12 @@ export const AdminPage: React.FC = () => {
 
     setSavingTool(true);
     try {
-      const id = toolForm.id || `${toolForm.departmentId}-${cleanSlug}`;
+      const primaryDept = toolForm.departments[0] ?? toolForm.departmentId;
+      const id = toolForm.id || `${primaryDept}-${cleanSlug}`;
       await upsertTool({
         id,
-        departmentId: toolForm.departmentId,
+        departmentId: toolForm.id ? toolForm.departmentId : primaryDept,
+        departments: toolForm.departments,
         slug: cleanSlug,
         name: toolForm.name.trim(),
         shortName: toolForm.shortName.trim() || toolForm.name.trim(),
@@ -1235,18 +1283,32 @@ export const AdminPage: React.FC = () => {
                   em DECATER ou DEGEO sem impactar o núcleo do portal.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={openCreateTool}
-                className="inline-flex items-center gap-1.5 self-start sm:self-center min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs cursor-pointer"
-              >
-                <Plus size={15} aria-hidden="true" />
-                <span>Nova Ferramenta</span>
-              </button>
+              <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
+                <select
+                  aria-label="Filtrar ferramentas por departamento"
+                  value={toolDeptFilter}
+                  onChange={(e) => setToolDeptFilter(e.target.value as 'all' | DepartmentId)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">Todos os departamentos</option>
+                  <option value="decater">Habilitadas no DECATER</option>
+                  <option value="degeo">Habilitadas no DEGEO</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={openCreateTool}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>Nova Ferramenta</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {tools.map((tool) => (
+              {filteredTools.map((tool) => {
+                const toolDepts = getToolDepartments(tool);
+                return (
                 <div
                   key={tool.id}
                   className={`bg-white rounded-2xl border p-5 shadow-xs transition-opacity ${
@@ -1260,9 +1322,6 @@ export const AdminPage: React.FC = () => {
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="px-2 py-0.5 rounded bg-brand-dark text-white text-[10px] font-extrabold uppercase tracking-wider">
-                            {tool.departmentId}
-                          </span>
                           <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
                             {tool.integrationMode}
                           </span>
@@ -1287,7 +1346,50 @@ export const AdminPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                  {/* Habilitar / Desabilitar por Departamento */}
+                  <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Departamentos:
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          ['decater', 'DECATER'],
+                          ['degeo', 'DEGEO'],
+                        ] as [DepartmentId, string][]
+                      ).map(([deptId, sigla]) => {
+                        const isDeptEnabled = toolDepts.includes(deptId);
+                        return (
+                          <button
+                            key={deptId}
+                            type="button"
+                            onClick={() => handleToggleToolDepartment(tool, deptId)}
+                            title={
+                              isDeptEnabled
+                                ? `Desabilitar ${tool.shortName} no ${sigla}`
+                                : `Habilitar ${tool.shortName} no ${sigla}`
+                            }
+                            className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-extrabold uppercase tracking-wider transition-colors cursor-pointer ${
+                              isDeptEnabled
+                                ? deptId === 'decater'
+                                  ? 'bg-brand-dark text-white border-brand-dark hover:bg-brand-darker'
+                                  : 'bg-sky-700 text-white border-sky-700 hover:bg-sky-800'
+                                : 'bg-slate-50 text-slate-400 border-slate-200 hover:text-slate-700 hover:border-slate-300'
+                            }`}
+                          >
+                            {isDeptEnabled ? (
+                              <Check size={12} aria-hidden="true" />
+                            ) : (
+                              <X size={12} aria-hidden="true" />
+                            )}
+                            <span>{sigla}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={async () => {
@@ -1339,7 +1441,8 @@ export const AdminPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -1626,46 +1729,63 @@ export const AdminPage: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="tf-dept"
-                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-              >
-                Departamento *
-              </label>
-              <select
-                id="tf-dept"
-                value={toolForm.departmentId}
-                disabled={Boolean(toolForm.id)}
-                onChange={(e) =>
-                  setToolForm((p) => ({ ...p, departmentId: e.target.value as DepartmentId }))
-                }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-semibold"
-              >
-                <option value="decater">DECATER</option>
-                <option value="degeo">DEGEO</option>
-              </select>
+          <fieldset className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <legend className="px-1 text-xs font-bold uppercase tracking-wider text-slate-700">
+              Departamentos Habilitados
+            </legend>
+            <p className="text-[11px] text-slate-600 mb-2.5">
+              Escolha em quais departamentos esta ferramenta ficará disponível.
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  ['decater', 'DECATER', 'Cadastro Territorial'],
+                  ['degeo', 'DEGEO', 'Geoprocessamento'],
+                ] as [DepartmentId, string, string][]
+              ).map(([deptId, sigla, label]) => {
+                const checked = toolForm.departments.includes(deptId);
+                return (
+                  <label
+                    key={deptId}
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-blue-50 border-brand-primary/50 text-brand-dark'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleToolFormDepartment(deptId)}
+                      className="mt-0.5 w-4 h-4 accent-brand-primary"
+                    />
+                    <span>
+                      <span className="block text-xs font-extrabold">{sigla}</span>
+                      <span className="block text-[11px] text-slate-600">{label}</span>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
+          </fieldset>
 
-            <div>
-              <label
-                htmlFor="tf-slug"
-                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-              >
-                Identificador (slug) *
-              </label>
-              <input
-                id="tf-slug"
-                type="text"
-                required
-                disabled={Boolean(toolForm.id)}
-                placeholder="ex: cim, geoportal"
-                value={toolForm.slug}
-                onChange={(e) => setToolForm((p) => ({ ...p, slug: e.target.value }))}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-mono placeholder:text-slate-500"
-              />
-            </div>
+          <div>
+            <label
+              htmlFor="tf-slug"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Identificador (slug) *
+            </label>
+            <input
+              id="tf-slug"
+              type="text"
+              required
+              disabled={Boolean(toolForm.id)}
+              placeholder="ex: cim, geoportal"
+              value={toolForm.slug}
+              onChange={(e) => setToolForm((p) => ({ ...p, slug: e.target.value }))}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-mono placeholder:text-slate-500"
+            />
           </div>
 
           <div>

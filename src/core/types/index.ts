@@ -104,6 +104,7 @@ export type ActivityInput = Omit<ActivityRecord, 'id' | 'createdAt' | 'updatedAt
 export interface ToolDefinition {
   id: string;
   departmentId: DepartmentId;
+  departments?: DepartmentId[];
   slug: string;
   name: string;
   shortName: string;
@@ -116,6 +117,13 @@ export interface ToolDefinition {
   badge?: string;
   sortOrder: number;
   isCore?: boolean;
+}
+
+export function getToolDepartments(tool: Pick<ToolDefinition, 'departmentId' | 'departments'>): DepartmentId[] {
+  if (Array.isArray(tool.departments)) {
+    return tool.departments.filter((d): d is DepartmentId => d === 'decater' || d === 'degeo');
+  }
+  return [tool.departmentId];
 }
 
 export interface DepartmentModuleConfig {

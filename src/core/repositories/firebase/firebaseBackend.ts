@@ -394,9 +394,14 @@ export const firebaseBackend: PortalBackend = {
       snap.docs.forEach((d) => {
         const data = d.data() as Partial<ToolDefinition>;
         const base = map.get(d.id);
+        const departmentId = data.departmentId ?? base?.departmentId ?? 'decater';
+        const departments = Array.isArray(data.departments)
+          ? data.departments.filter((dept): dept is DepartmentId => dept === 'decater' || dept === 'degeo')
+          : base?.departments ?? [departmentId];
         map.set(d.id, {
           id: d.id,
-          departmentId: data.departmentId ?? base?.departmentId ?? 'decater',
+          departmentId,
+          departments,
           slug: data.slug ?? base?.slug ?? d.id,
           name: data.name ?? base?.name ?? d.id,
           shortName: base?.shortName ?? data.name ?? d.id,
@@ -416,10 +421,14 @@ export const firebaseBackend: PortalBackend = {
 
     async upsert(tool: ToolDefinition) {
       const { db } = getFirebaseServices();
+      const departments = Array.isArray(tool.departments)
+        ? Array.from(new Set(tool.departments.filter((d): d is DepartmentId => d === 'decater' || d === 'degeo')))
+        : [tool.departmentId];
       // Serializa estritamente os campos validados por firestore.rules
       await setDoc(doc(db, COLLECTIONS.tools, tool.id), {
         id: tool.id,
         departmentId: tool.departmentId,
+        departments,
         slug: tool.slug,
         name: tool.name,
         description: tool.description,
@@ -429,7 +438,7 @@ export const firebaseBackend: PortalBackend = {
         sortOrder: tool.sortOrder,
         updatedAt: new Date().toISOString(),
       });
-      return tool;
+      return { ...tool, departments };
     },
 
     async toggleEnabled(toolId: string, enabled: boolean, defaults: ToolDefinition[]) {

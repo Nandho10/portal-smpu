@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { portalBackend } from '../repositories';
 import { getAllDefaultTools } from './departments';
-import type { DepartmentId, ToolDefinition } from '../types';
+import { getToolDepartments, type DepartmentId, type ToolDefinition } from '../types';
 import { useAuth } from '../auth/AuthContext';
 
 interface ToolsContextValue {
@@ -46,7 +46,10 @@ export const ToolsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const getDepartmentTools = useCallback(
     (departmentId: DepartmentId, includeDisabled = false) =>
       tools
-        .filter((t) => t.departmentId === departmentId && (includeDisabled || t.enabled))
+        .filter(
+          (t) =>
+            getToolDepartments(t).includes(departmentId) && (includeDisabled || t.enabled)
+        )
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [tools]
   );

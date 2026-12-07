@@ -92,6 +92,7 @@ rules_version = '2';
 // Fields:
 //   - id: string (required, immutable, 1..128 chars, == toolId)
 //   - departmentId: string (required, enum: 'decater' | 'degeo')
+//   - departments: list<string> (optional, 0..2 unique items, only 'decater' | 'degeo')
 //   - slug: string (required, 1..64 chars, lowercase alphanumeric with '-' or '_')
 //   - name: string (required, 1..120 chars)
 //   - description: string (required, 0..1000 chars)
@@ -522,9 +523,9 @@ service cloud.firestore {
 
     function isValidPortalTool(data, toolId) {
       return hasOnlyAllowedFields([
-               'id', 'departmentId', 'slug', 'name', 'description',
-               'integrationMode', 'routeOrUrl', 'enabled', 'sortOrder',
-               'updatedAt'
+               'id', 'departmentId', 'departments', 'slug', 'name',
+               'description', 'integrationMode', 'routeOrUrl', 'enabled',
+               'sortOrder', 'updatedAt'
              ]) &&
              hasRequiredFields([
                'id', 'departmentId', 'slug', 'name', 'description',
@@ -534,6 +535,7 @@ service cloud.firestore {
              isNonEmptyString(data.id, 128) &&
              data.id == toolId &&
              isValidDepartmentId(data.departmentId) &&
+             (!('departments' in data) || isValidDepartmentsList(data.departments)) &&
              isValidToolSlug(data.slug) &&
              isNonEmptyString(data.name, 120) &&
              isBoundedString(data.description, 1000) &&
@@ -626,7 +628,11 @@ service cloud.firestore {
     // =========================================================================
     match /portal_tools/{toolId} {
       // Active users can read tools registered for their assigned departments.
-      allow read: if hasDepartmentAccess(resource.data.departmentId);
+      allow read: if hasDepartmentAccess(resource.data.departmentId) ||
+                     ('departments' in resource.data &&
+                      resource.data.departments is list &&
+                      (('decater' in resource.data.departments && hasDepartmentAccess('decater')) ||
+                       ('degeo' in resource.data.departments && hasDepartmentAccess('degeo'))));
 
       // Only active admins can create, update, or remove portal tools.
       allow create: if isAdmin() &&
