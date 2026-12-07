@@ -3,27 +3,22 @@ import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Copy,
   Download,
   Folder,
   FolderOpen,
   FolderPlus,
-  HardDrive,
-  Info,
-  Keyboard,
-  Network,
+  HelpCircle,
   Plus,
-  Search,
-  Sparkles,
-  Terminal,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../../../../core/auth/AuthContext';
-import { canAccessTool } from '../../../../core/auth/rbac';
+import { canAccessTool, canManageUsers } from '../../../../core/auth/rbac';
 import { DEFAULT_FILE_SERVER_UNC } from '../../../../core/config/env';
 import { useTools } from '../../../../core/registry/ToolsContext';
 import type { DepartmentId } from '../../../../core/types';
+import { Modal } from '../../../../shared/components/Modal';
 
 interface FolderShortcut {
   id: string;
@@ -34,26 +29,26 @@ interface FolderShortcut {
 }
 
 const PROTOCOL_SCHEME = 'smpu-pasta';
-const STORAGE_SHORTCUTS_KEY = 'portal_smpu_decater_network_shortcuts_v2';
+const STORAGE_SHORTCUTS_KEY = 'portal_smpu_decater_network_shortcuts_v3';
 
 const DEFAULT_SHORTCUTS: FolderShortcut[] = [
   {
     id: 'root',
-    label: 'Pasta Raiz — Servidor DECATER',
+    label: 'Pasta Geral — DECATER',
     subpath: '',
-    description: 'Acesso principal ao repositório compartilhado de todos os arquivos do setor.',
+    description: 'Todos os arquivos e documentos compartilhados do departamento.',
   },
   {
     id: 'pl-cartolina',
     label: 'PL Cartolina',
     subpath: 'pl cartolina',
-    description: 'Acervo digitalizado de plantas cartolina e referências cadastrais.',
+    description: 'Plantas cartolina digitalizadas e referências cadastrais.',
   },
   {
     id: 'prc',
     label: 'PRC',
     subpath: 'PRC',
-    description: 'Arquivos, projetos e documentação de PRC do DECATER.',
+    description: 'Projetos, arquivos e documentação de PRC do setor.',
   },
 ];
 
@@ -125,43 +120,36 @@ function encodeBase64Utf8(text: string): string {
   return btoa(binary);
 }
 
-/**
- * Gera o script instalador .cmd (sem exigir administrador — instala em HKCU)
- * que registra o protocolo smpu-pasta:// travado exclusivamente na raiz UNC.
- */
 function generateWindowsInstallerCmd(uncRoot: string): string {
   const safeRoot = uncRoot.replace(/[\\/]+$/, '');
   const psScriptBase64 = encodeBase64Utf8(buildHandlerPowerShellScript(safeRoot));
   const lines = [
     '@echo off',
     'setlocal',
-    'title Ativador 1-Clique - Servidor de Arquivos DECATER (Portal SMPU)',
+    'title Ativador 1-Clique - Arquivos DECATER (Portal SMPU)',
     'echo ====================================================================',
-    'echo   Portal SMPU - Ativador de Abertura em 1 Clique (Servidor DECATER)',
+    'echo   Portal SMPU - Ativador de Abertura em 1 Clique (Arquivos DECATER)',
     'echo ====================================================================',
     'echo.',
     'set "APP_DIR=%LOCALAPPDATA%\\PortalSMPU"',
     'if not exist "%APP_DIR%" mkdir "%APP_DIR%"',
     'set "PS_SCRIPT=%APP_DIR%\\abrir-pasta.ps1"',
     '',
-    'echo Instalando manipulador seguro em "%PS_SCRIPT%"...',
+    'echo Configurando acesso rapido...',
     `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$b=[Convert]::FromBase64String('${psScriptBase64}'); [IO.File]::WriteAllBytes('%PS_SCRIPT%', $b)"`,
     'if errorlevel 1 (',
-    '  echo [ERRO] Falha ao gravar o script em "%PS_SCRIPT%".',
+    '  echo [ERRO] Falha ao gravar o arquivo de configuracao.',
     '  pause',
     '  exit /b 1',
     ')',
     '',
-    'echo Registrando protocolo smpu-pasta:// no perfil do usuario atual...',
     `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}" /ve /d "URL:Portal SMPU Pasta DECATER" /f >nul`,
     `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}" /v "URL Protocol" /d "" /f >nul`,
     `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}\\DefaultIcon" /ve /d "explorer.exe,0" /f >nul`,
     `reg add "HKCU\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" /ve /d "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \\"%PS_SCRIPT%\\" \\"%%1\\"" /f >nul`,
     '',
     'echo.',
-    'echo [OK] Abertura em 1 clique ativada com sucesso neste computador!',
-    `echo Raiz autorizada: ${safeRoot}`,
-    'echo Agora volte ao Portal SMPU e clique em "Abrir Pasta (1 clique)".',
+    'echo [OK] Tudo pronto! Agora volte ao Portal SMPU e clique em "Abrir Pasta".',
     'echo.',
     'pause',
   ];
@@ -174,7 +162,7 @@ function generatePowerShellOneLiner(uncRoot: string): string {
   return `$d="$env:LOCALAPPDATA\\PortalSMPU"; New-Item -ItemType Directory -Force $d | Out-Null; $p="$d\\abrir-pasta.ps1"; [IO.File]::WriteAllBytes($p,[Convert]::FromBase64String('${psScriptBase64}')); New-Item -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" -Force | Out-Null; Set-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}" -Name '(default)' -Value 'URL:Portal SMPU Pasta DECATER'; New-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}" -Name 'URL Protocol' -Value '' -Force | Out-Null; Set-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" -Name '(default)' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \`"$p\`" \`"%1\`""; Write-Host "Ativado com sucesso!" -ForegroundColor Green`;
 }
 
-function loadCustomShortcuts(): FolderShortcut[] {
+function loadShortcuts(): FolderShortcut[] {
   try {
     const raw = localStorage.getItem(STORAGE_SHORTCUTS_KEY);
     if (!raw) return DEFAULT_SHORTCUTS;
@@ -190,6 +178,7 @@ export const FileExplorerPage: React.FC = () => {
   const { user } = useAuth();
   const { tools } = useTools();
   const location = useLocation();
+  const userIsAdmin = canManageUsers(user);
 
   const currentDept: DepartmentId = location.pathname.startsWith('/degeo') ? 'degeo' : 'decater';
   const backPath = `/${currentDept}/ferramentas`;
@@ -199,14 +188,12 @@ export const FileExplorerPage: React.FC = () => {
     [tools]
   );
 
-  const [shortcuts, setShortcuts] = useState<FolderShortcut[]>(loadCustomShortcuts);
-  const [filterText, setFilterText] = useState('');
+  const [shortcuts, setShortcuts] = useState<FolderShortcut[]>(loadShortcuts);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [driveLetter, setDriveLetter] = useState('Z:');
-  const [showActivatorHelp, setShowActivatorHelp] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
-  // Formulário para adicionar novo atalho de subpasta
-  const [showAddForm, setShowAddForm] = useState(false);
+  // Modal de novo atalho (apenas admin)
+  const [addModalOpen, setAddModalOpen] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newSubpath, setNewSubpath] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -226,9 +213,9 @@ export const FileExplorerPage: React.FC = () => {
       setCopiedId(id);
       window.setTimeout(() => {
         setCopiedId((curr) => (curr === id ? null : curr));
-      }, 2400);
+      }, 2200);
     } catch {
-      window.prompt('Copie o texto abaixo (Ctrl + C):', text);
+      window.prompt('Copie o caminho abaixo (Ctrl + C):', text);
     }
   };
 
@@ -238,7 +225,7 @@ export const FileExplorerPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'Ativar-Abertura-1Clique-DECATER.cmd';
+    link.download = 'Ativar-Pastas-DECATER.cmd';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -252,35 +239,22 @@ export const FileExplorerPage: React.FC = () => {
       id: `custom-${Date.now()}`,
       label: newLabel.trim(),
       subpath: newSubpath.trim(),
-      description: newDesc.trim() || 'Atalho personalizado para subpasta na rede interna.',
+      description: newDesc.trim() || 'Pasta compartilhada do setor.',
       custom: true,
     };
     persistShortcuts([...shortcuts, item]);
     setNewLabel('');
     setNewSubpath('');
     setNewDesc('');
-    setShowAddForm(false);
+    setAddModalOpen(false);
   };
 
   const handleRemoveShortcut = (id: string) => {
     persistShortcuts(shortcuts.filter((s) => s.id !== id));
   };
 
-  const filteredShortcuts = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    if (!q) return shortcuts;
-    return shortcuts.filter((s) => {
-      const full = buildFullUnc(DEFAULT_FILE_SERVER_UNC, s.subpath).toLowerCase();
-      return (
-        s.label.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q) ||
-        full.includes(q)
-      );
-    });
-  }, [shortcuts, filterText]);
-
-  const mapCommand = `net use ${driveLetter} "${DEFAULT_FILE_SERVER_UNC}" /persistent:yes`;
   const psOneLiner = useMemo(() => generatePowerShellOneLiner(DEFAULT_FILE_SERVER_UNC), []);
+  const mapCommand = `net use Z: "${DEFAULT_FILE_SERVER_UNC}" /persistent:yes`;
 
   if (filesTool && !canAccessTool(user, filesTool)) {
     return (
@@ -300,455 +274,330 @@ export const FileExplorerPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-5 animate-fade-up">
-      {/* Banner Principal do Servidor de Arquivos */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
-              <HardDrive size={23} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
-                  Servidor de Arquivos — DECATER
-                </h2>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-blue-50 text-brand-dark border border-blue-200 text-[11px] font-bold">
-                  <Network size={12} aria-hidden="true" />
-                  Rede Interna
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
-                Acesso centralizado à pasta compartilhada do setor (arquivos{' '}
-                <code className="font-mono text-[11px]">.dwg</code>,{' '}
-                <code className="font-mono text-[11px]">.pdf</code>,{' '}
-                <code className="font-mono text-[11px]">.xls</code>,{' '}
-                <code className="font-mono text-[11px]">.doc</code>, imagens e vetores).
-              </p>
-            </div>
-          </div>
+    <div className="space-y-6 animate-fade-up">
+      {/* Cabeçalho limpo e direto */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-extrabold text-slate-900">Arquivos do DECATER</h2>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Selecione a pasta desejada para abrir diretamente no seu computador.
+          </p>
+        </div>
 
+        <div className="flex items-center gap-2 flex-wrap">
           <Link
             to={backPath}
-            className="inline-flex items-center gap-1.5 self-start min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
           >
             <ArrowLeft size={14} aria-hidden="true" />
-            <span>Voltar às Ferramentas</span>
+            <span>Ferramentas</span>
           </Link>
-        </div>
 
-        {/* Caixa de Caminho Principal + Botões Abrir (1 clique) e Copiar */}
-        <div className="mt-5 rounded-2xl bg-slate-900 text-white p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-brand-sky">
-              Endereço na Rede Local (SMB)
-            </span>
-            <p className="mt-1 font-mono text-sm sm:text-base font-bold text-white break-all">
-              {DEFAULT_FILE_SERVER_UNC}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <a
-              href={buildProtocolHref(DEFAULT_FILE_SERVER_UNC, '')}
-              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-5 py-2.5 rounded-xl bg-brand-primary hover:bg-blue-500 text-white text-xs font-extrabold transition-colors"
-            >
-              <FolderOpen size={16} aria-hidden="true" />
-              <span>Abrir Pasta (1 clique)</span>
-            </a>
-
+          {userIsAdmin && (
             <button
               type="button"
-              onClick={() => handleCopy(DEFAULT_FILE_SERVER_UNC, '__main_unc__')}
-              className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
-                copiedId === '__main_unc__'
-                  ? 'bg-emerald-500 text-white'
-                  : 'bg-white/12 hover:bg-white/20 text-white border border-white/20'
-              }`}
+              onClick={() => setAddModalOpen(true)}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
             >
-              {copiedId === '__main_unc__' ? (
-                <>
-                  <Check size={15} aria-hidden="true" />
-                  <span>Copiado!</span>
-                </>
-              ) : (
-                <>
-                  <Copy size={15} aria-hidden="true" />
-                  <span>Copiar Caminho</span>
-                </>
-              )}
+              <FolderPlus size={14} aria-hidden="true" />
+              <span>Novo Atalho</span>
             </button>
-          </div>
-        </div>
-
-        {/* Faixa de Ativação do Modo 1-Clique (1 única vez por PC) */}
-        <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-brand-dark text-white flex items-center justify-center shrink-0 mt-0.5">
-                <Sparkles size={15} aria-hidden="true" />
-              </div>
-              <div>
-                <p className="text-xs font-extrabold text-slate-900">
-                  Primeiro uso do botão &ldquo;Abrir Pasta (1 clique)&rdquo; neste computador?
-                </p>
-                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                  Execute o mini-ativador <strong>uma única vez</strong> no seu Windows (não precisa ser
-                  administrador). Depois disso, qualquer clique abre a pasta direto no Explorador do Windows.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap shrink-0">
-              <button
-                type="button"
-                onClick={handleDownloadInstaller}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
-              >
-                <Download size={14} aria-hidden="true" />
-                <span>Baixar Ativador 1-Clique (.cmd)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowActivatorHelp((v) => !v)}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-blue-300 bg-white hover:bg-blue-50 text-brand-dark text-xs font-bold cursor-pointer"
-              >
-                <Terminal size={13} aria-hidden="true" />
-                <span>{showActivatorHelp ? 'Ocultar PowerShell' : 'Via PowerShell'}</span>
-              </button>
-            </div>
-          </div>
-
-          {showActivatorHelp && (
-            <div className="mt-3 pt-3 border-t border-blue-200/80 space-y-2">
-              <p className="text-[11px] text-slate-700">
-                Caso o navegador ou antivírus bloqueie o download do arquivo <code>.cmd</code>, abra o{' '}
-                <strong>PowerShell</strong> (menu Iniciar → PowerShell), cole o comando abaixo e aperte{' '}
-                <strong>Enter</strong>:
-              </p>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <code className="flex-1 text-[10px] font-mono bg-white border border-blue-200 rounded-lg px-2.5 py-2 text-slate-800 max-h-20 overflow-y-auto break-all">
-                  {psOneLiner}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(psOneLiner, '__ps_activator__')}
-                  className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer ${
-                    copiedId === '__ps_activator__'
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-brand-dark hover:bg-brand-darker text-white'
-                  }`}
-                >
-                  {copiedId === '__ps_activator__' ? (
-                    <>
-                      <Check size={14} aria-hidden="true" />
-                      <span>Copiado!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={14} aria-hidden="true" />
-                      <span>Copiar Comando</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
           )}
-        </div>
-      </section>
 
-      {/* Atalhos para Subpastas Principais */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-extrabold text-slate-900">
-              Atalhos Rápidos de Subpastas
-            </h3>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Abra diretamente no Explorador do Windows com 1 clique ou copie o caminho das pastas mais usadas.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="relative min-w-[200px]">
-              <Search
-                size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder="Filtrar atalhos..."
-                className="w-full min-h-[36px] pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAddForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
-            >
-              {showAddForm ? <X size={14} /> : <FolderPlus size={14} />}
-              <span>{showAddForm ? 'Fechar' : 'Novo Atalho'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Formulário de Novo Atalho */}
-        {showAddForm && (
-          <form
-            onSubmit={handleAddShortcut}
-            className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3"
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-brand-dark border border-blue-200 text-xs font-bold cursor-pointer"
           >
-            <p className="text-xs font-extrabold text-brand-dark">
-              Salvar atalho para uma subpasta frequente
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="sc-label"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Nome do Atalho *
-                </label>
-                <input
-                  id="sc-label"
-                  type="text"
-                  required
-                  placeholder="Ex.: Mapas 2026"
-                  value={newLabel}
-                  onChange={(e) => setNewLabel(e.target.value)}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="sc-subpath"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Subpasta (ou caminho completo \\...)
-                </label>
-                <input
-                  id="sc-subpath"
-                  type="text"
-                  placeholder="Ex.: pl cartolina\2026 ou \\DESKTOP-D94HCC9\Servidor-DECATER\..."
-                  value={newSubpath}
-                  onChange={(e) => setNewSubpath(e.target.value)}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
-                />
-              </div>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <div className="flex-1">
-                <label
-                  htmlFor="sc-desc"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
-                >
-                  Descrição curta (opcional)
-                </label>
-                <input
-                  id="sc-desc"
-                  type="text"
-                  placeholder="Ex.: Pranchas DWG atualizadas do município"
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
-                />
-              </div>
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus size={14} aria-hidden="true" />
-                <span>Salvar Atalho</span>
-              </button>
-            </div>
-          </form>
-        )}
+            <HelpCircle size={14} aria-hidden="true" />
+            <span>Não abriu? Configurar</span>
+          </button>
+        </div>
+      </div>
 
-        {/* Grade de Cards de Subpastas */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {filteredShortcuts.map((item) => {
-            const fullPath = buildFullUnc(DEFAULT_FILE_SERVER_UNC, item.subpath);
-            const protocolHref = buildProtocolHref(DEFAULT_FILE_SERVER_UNC, item.subpath);
-            const isCopied = copiedId === item.id;
+      {/* Grade limpa de Pastas */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        {shortcuts.map((item) => {
+          const fullPath = buildFullUnc(DEFAULT_FILE_SERVER_UNC, item.subpath);
+          const protocolHref = buildProtocolHref(DEFAULT_FILE_SERVER_UNC, item.subpath);
+          const isCopied = copiedId === item.id;
 
-            return (
-              <div
-                key={item.id}
-                className="rounded-xl border border-slate-200 bg-slate-50/40 hover:bg-white hover:border-brand-primary/40 transition-all p-4 flex flex-col justify-between gap-3"
-              >
+          return (
+            <article
+              key={item.id}
+              className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-brand-primary/40 transition-all p-6 flex flex-col justify-between gap-5"
+            >
+              <div>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
-                      <Folder size={18} aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-extrabold text-slate-900">{item.label}</h4>
-                      <p className="text-xs text-slate-600 mt-0.5">{item.description}</p>
-                    </div>
+                  <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-600 flex items-center justify-center shrink-0">
+                    <Folder size={24} aria-hidden="true" />
                   </div>
-                  {item.custom && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveShortcut(item.id)}
-                      title="Remover atalho"
-                      aria-label={`Remover atalho ${item.label}`}
-                      className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
 
-                <div className="space-y-2">
-                  <code className="block text-[11px] font-mono text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 break-all">
-                    {fullPath}
-                  </code>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <a
-                      href={protocolHref}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
-                    >
-                      <FolderOpen size={14} aria-hidden="true" />
-                      <span>Abrir Pasta</span>
-                    </a>
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => handleCopy(fullPath, item.id)}
-                      className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                      title={isCopied ? 'Endereço copiado!' : 'Copiar endereço da pasta'}
+                      aria-label={`Copiar endereço de ${item.label}`}
+                      className={`h-8 px-2 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                         isCopied
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
                       }`}
                     >
                       {isCopied ? (
                         <>
                           <Check size={14} aria-hidden="true" />
-                          <span>Copiado!</span>
+                          <span>Copiado</span>
                         </>
                       ) : (
-                        <>
-                          <Copy size={14} aria-hidden="true" />
-                          <span>Copiar</span>
-                        </>
+                        <Copy size={14} aria-hidden="true" />
                       )}
                     </button>
+
+                    {item.custom && userIsAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveShortcut(item.id)}
+                        title="Remover atalho"
+                        aria-label={`Remover ${item.label}`}
+                        className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                <h3 className="mt-4 text-base font-extrabold text-slate-900">{item.label}</h3>
+                <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">{item.description}</p>
               </div>
-            );
-          })}
+
+              <a
+                href={protocolHref}
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+              >
+                <FolderOpen size={16} aria-hidden="true" />
+                <span>Abrir Pasta</span>
+              </a>
+            </article>
+          );
+        })}
+      </div>
+
+      {/* Nota discreta de rodapé */}
+      <p className="text-xs text-slate-500 text-center pt-1">
+        Disponível apenas na rede interna da Secretaria. Primeira vez neste computador?{' '}
+        <button
+          type="button"
+          onClick={() => setHelpOpen(true)}
+          className="font-bold text-brand-primary hover:underline cursor-pointer"
+        >
+          Clique aqui para ativar em 1 passo.
+        </button>
+      </p>
+
+      {/* Modal de Configuração / Ajuda (só aparece se o usuário clicar) */}
+      <Modal
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        title="Ativar abertura de pastas neste computador"
+        subtitle="Faça este ajuste apenas uma vez em cada PC da Secretaria."
+        maxWidthClass="max-w-lg"
+        footer={
+          <button
+            type="button"
+            onClick={() => setHelpOpen(false)}
+            className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            Fechar
+          </button>
+        }
+      >
+        <div className="space-y-4">
+          <ol className="space-y-3 text-sm text-slate-700">
+            <li className="flex items-start gap-3">
+              <span className="w-6 h-6 rounded-full bg-brand-dark text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                1
+              </span>
+              <div className="space-y-2 flex-1">
+                <p className="leading-relaxed">
+                  Baixe e dê <strong>duplo clique</strong> no ativador abaixo (não precisa de senha de
+                  administrador):
+                </p>
+                <button
+                  type="button"
+                  onClick={handleDownloadInstaller}
+                  className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+                >
+                  <Download size={15} aria-hidden="true" />
+                  <span>Baixar Ativador para Windows</span>
+                </button>
+              </div>
+            </li>
+
+            <li className="flex items-start gap-3">
+              <span className="w-6 h-6 rounded-full bg-brand-dark text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                2
+              </span>
+              <p className="leading-relaxed">
+                Volte ao portal, clique em <strong>Abrir Pasta</strong> e, na pergunta do navegador,
+                marque <strong>&ldquo;Sempre permitir&rdquo;</strong>. Pronto!
+              </p>
+            </li>
+          </ol>
+
+          {/* Opções avançadas recolhidas por padrão (fora da vista do usuário comum) */}
+          <details className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs group">
+            <summary className="font-bold text-slate-700 cursor-pointer flex items-center justify-between list-none">
+              <span>Opções avançadas (TI / acesso alternativo)</span>
+              <ChevronDown
+                size={15}
+                className="text-slate-500 transition-transform group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+
+            <div className="mt-3 pt-3 border-t border-slate-200 space-y-3 text-slate-600">
+              <div className="space-y-1.5">
+                <p className="font-bold text-slate-800">Endereço na rede (Win + R → Ctrl + V → Enter)</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[11px] font-mono bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-800 truncate">
+                    {DEFAULT_FILE_SERVER_UNC}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(DEFAULT_FILE_SERVER_UNC, '__adv_unc__')}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer shrink-0"
+                  >
+                    {copiedId === '__adv_unc__' ? 'Copiado!' : 'Copiar'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="font-bold text-slate-800">Ativar via PowerShell (se o download for bloqueado)</p>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(psOneLiner, '__adv_ps__')}
+                  className="inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                >
+                  {copiedId === '__adv_ps__' ? (
+                    <>
+                      <Check size={13} className="text-emerald-600" />
+                      <span className="text-emerald-700">Comando PowerShell copiado!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={13} />
+                      <span>Copiar comando PowerShell</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="font-bold text-slate-800">Mapear como unidade Z: no Prompt (cmd)</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[11px] font-mono bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-800 truncate">
+                    {mapCommand}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(mapCommand, '__adv_map__')}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer shrink-0"
+                  >
+                    {copiedId === '__adv_map__' ? 'Copiado!' : 'Copiar'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
-      </section>
+      </Modal>
 
-      {/* Guia Rápido Alternativo (Sem Ativador) + Mapear Unidade de Rede (Z:\) */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
-              <Keyboard size={19} aria-hidden="true" />
-            </div>
-            <div>
-              <h3 className="text-base font-extrabold text-slate-900">
-                Outras formas de acesso rápido (Win + R ou Unidade Fixa {driveLetter})
-              </h3>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Caso esteja em um computador sem o ativador 1-clique ou queira deixar o servidor fixo em{' '}
-                <strong>Este Computador</strong>.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 self-start sm:self-center">
-            <label htmlFor="drive-letter" className="text-xs font-bold text-slate-600">
-              Unidade:
-            </label>
-            <select
-              id="drive-letter"
-              value={driveLetter}
-              onChange={(e) => setDriveLetter(e.target.value)}
-              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono font-bold text-slate-800"
-            >
-              {['Z:', 'Y:', 'X:', 'S:', 'D:', 'M:'].map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
-            <p className="text-xs font-extrabold text-slate-900">
-              Abrir pelo Executar do Windows (sem instalar nada)
-            </p>
-            <ol className="text-xs text-slate-700 space-y-1.5 list-decimal list-inside leading-relaxed">
-              <li>
-                Clique em <strong>Copiar</strong> no card da pasta desejada acima.
-              </li>
-              <li>
-                Pressione{' '}
-                <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px]">
-                  Win + R
-                </kbd>{' '}
-                no teclado.
-              </li>
-              <li>
-                Aperte <strong>Ctrl + V</strong> e <strong>Enter</strong>.
-              </li>
-            </ol>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-2">
-              <p className="text-xs font-extrabold text-slate-900">
-                Mapear como unidade fixa ({driveLetter}) em 1 comando
-              </p>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Aperte <strong>Win + R</strong>, digite <code>cmd</code>, pressione Enter e cole:
-              </p>
-              <code className="block text-[11px] font-mono text-slate-900 bg-white px-3 py-2 rounded-lg border border-slate-200 break-all">
-                {mapCommand}
-              </code>
-            </div>
-
+      {/* Modal de Novo Atalho (somente admin) */}
+      <Modal
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        title="Adicionar Atalho de Pasta"
+        subtitle="Crie um card rápido para outra subpasta frequente neste navegador."
+        maxWidthClass="max-w-md"
+        onSubmit={handleAddShortcut}
+        footer={
+          <>
             <button
               type="button"
-              onClick={() => handleCopy(mapCommand, '__map_cmd__')}
-              className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] px-4 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                copiedId === '__map_cmd__'
-                  ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
-              }`}
+              onClick={() => setAddModalOpen(false)}
+              className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
             >
-              {copiedId === '__map_cmd__' ? (
-                <>
-                  <Check size={14} aria-hidden="true" />
-                  <span>Comando Copiado!</span>
-                </>
-              ) : (
-                <>
-                  <Copy size={14} aria-hidden="true" />
-                  <span>Copiar Comando de Mapeamento</span>
-                </>
-              )}
+              Cancelar
             </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span>Salvar Atalho</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div>
+            <label
+              htmlFor="sc-label"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Nome da Pasta *
+            </label>
+            <input
+              id="sc-label"
+              type="text"
+              required
+              placeholder="Ex.: Loteamentos 2026"
+              value={newLabel}
+              onChange={(e) => setNewLabel(e.target.value)}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="sc-subpath"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Nome da Subpasta *
+            </label>
+            <input
+              id="sc-subpath"
+              type="text"
+              required
+              placeholder="Ex.: pl cartolina\2026"
+              value={newSubpath}
+              onChange={(e) => setNewSubpath(e.target.value)}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="sc-desc"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+            >
+              Descrição curta
+            </label>
+            <input
+              id="sc-desc"
+              type="text"
+              placeholder="Ex.: Plantas atualizadas do município"
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
           </div>
         </div>
-
-        <div className="rounded-xl bg-blue-50/60 border border-blue-200/70 px-4 py-3 flex items-start gap-2.5 text-xs text-slate-700">
-          <Info size={16} className="text-brand-primary shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="leading-relaxed">
-            <strong>Segurança do Ativador 1-Clique:</strong> o protocolo <code>smpu-pasta://</code> é
-            registrado apenas no perfil do usuário atual (<code>HKCU</code>) e bloqueia qualquer caminho fora
-            de <code>{DEFAULT_FILE_SERVER_UNC}</code>.
-          </p>
-        </div>
-      </section>
+      </Modal>
     </div>
   );
 };

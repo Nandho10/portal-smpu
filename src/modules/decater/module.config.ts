@@ -63,7 +63,7 @@ export const decaterModuleConfig: DepartmentModuleConfig = {
       name: 'Servidor de Arquivos — DECATER',
       shortName: 'Arquivos DECATER',
       description:
-        'Atalho rápido na rede interna para \\\\DESKTOP-D94HCC9\\Servidor-DECATER: cópia em 1 clique, atalhos de subpastas frequentes e guia para mapear como unidade de rede (Z:).',
+        'Acesso rápido às pastas compartilhadas do setor na rede interna (Pasta Geral, PL Cartolina e PRC).',
       category: 'Repositório Interno',
       iconName: 'file-search',
       integrationMode: 'internal',
