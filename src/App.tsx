@@ -40,6 +40,11 @@ const CimModuleRoutes = lazy(() =>
     default: m.CimModuleRoutes,
   }))
 );
+const FileExplorerPage = lazy(() =>
+  import('./modules/decater/tools/files/FileExplorerPage').then((m) => ({
+    default: m.FileExplorerPage,
+  }))
+);
 
 // Módulo DEGEO (isolado e lazy-loaded)
 const DegeoLayout = lazy(() =>
@@ -123,6 +128,7 @@ export function App() {
                 <Route path="indicadores" element={<DecaterIndicatorsPage />} />
                 <Route path="ferramentas" element={<DecaterToolsPage />} />
                 <Route path="ferramentas/cim/*" element={<CimModuleRoutes />} />
+                <Route path="ferramentas/arquivos" element={<FileExplorerPage />} />
                 <Route path="ferramentas/:slug" element={<DecaterDynamicToolPage />} />
               </Route>
 
@@ -139,6 +145,7 @@ export function App() {
                 <Route path="atividades" element={<DegeoActivitiesPage />} />
                 <Route path="indicadores" element={<DegeoIndicatorsPage />} />
                 <Route path="ferramentas" element={<DegeoToolsPage />} />
+                <Route path="ferramentas/arquivos" element={<FileExplorerPage />} />
                 <Route path="ferramentas/:slug" element={<DegeoDynamicToolPage />} />
               </Route>
 

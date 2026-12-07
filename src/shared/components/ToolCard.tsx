@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ExternalLink, Settings2 } from 'lucide-react';
 import type { ToolDefinition } from '../../core/types';
 import { ToolIcon } from './ToolIcon';
@@ -17,9 +17,15 @@ const MODE_LABELS: Record<ToolDefinition['integrationMode'], string> = {
 };
 
 export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = false }) => {
+  const location = useLocation();
+  const activeDept = location.pathname.startsWith('/degeo')
+    ? 'degeo'
+    : location.pathname.startsWith('/decater')
+      ? 'decater'
+      : tool.departmentId;
   const hasTarget =
     Boolean(tool.routeOrUrl?.trim()) && isSafeToolTarget(tool.routeOrUrl, false);
-  const internalPath = `/${tool.departmentId}/ferramentas/${tool.slug}`;
+  const internalPath = `/${activeDept}/ferramentas/${tool.slug}`;
 
   return (
     <article className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-brand-primary/40 transition-all flex flex-col justify-between p-6">

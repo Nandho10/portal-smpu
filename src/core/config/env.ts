@@ -25,3 +25,6 @@ export const DEFAULT_CIM_URL =
   import.meta.env.VITE_CIM_URL?.trim() || 'https://censo-imobiliario-i-nline.vercel.app';
 
 export const DEFAULT_GEOPORTAL_URL = import.meta.env.VITE_GEOPORTAL_URL?.trim() || '';
+
+export const DEFAULT_FILE_SERVER_UNC =
+  import.meta.env.VITE_FILE_SERVER_UNC?.trim() || '\\\\DESKTOP-D94HCC9\\Servidor-DECATER';

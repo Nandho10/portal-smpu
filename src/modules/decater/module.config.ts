@@ -55,5 +55,23 @@ export const decaterModuleConfig: DepartmentModuleConfig = {
       sortOrder: 1,
       isCore: true,
     },
+    {
+      id: 'decater-arquivos',
+      departmentId: 'decater',
+      departments: ['decater'],
+      slug: 'arquivos',
+      name: 'Servidor de Arquivos — DECATER',
+      shortName: 'Arquivos DECATER',
+      description:
+        'Atalho rápido na rede interna para \\\\DESKTOP-D94HCC9\\Servidor-DECATER: cópia em 1 clique, atalhos de subpastas frequentes e guia para mapear como unidade de rede (Z:).',
+      category: 'Repositório Interno',
+      iconName: 'file-search',
+      integrationMode: 'internal',
+      routeOrUrl: '/decater/ferramentas/arquivos',
+      enabled: true,
+      badge: 'Rede Interna',
+      sortOrder: 2,
+      isCore: true,
+    },
   ],
 };
