@@ -1,4 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowUpDown,
@@ -13,6 +14,7 @@ import {
   FileSpreadsheet,
   Filter,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -23,7 +25,14 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../../core/auth/AuthContext';
-import { canDeleteActivity } from '../../../core/auth/rbac';
+import {
+  canCloseActivity,
+  canCreateActivity,
+  canDeleteActivity,
+  canEditActivity,
+  isActivityClosed,
+  isDirector,
+} from '../../../core/auth/rbac';
 import { portalBackend } from '../../../core/repositories';
 import {
   ACTIVITY_STATUS_META,
@@ -31,6 +40,7 @@ import {
   type ActivityRecord,
   type ActivityStatus,
   type DepartmentModuleConfig,
+  type UserProfile,
 } from '../../../core/types';
 import { exportActivitiesToCsv, exportActivitiesToXlsx } from '../../utils/exportActivities';
 import { Modal } from '../Modal';
@@ -55,8 +65,13 @@ function formatDateBr(isoDate: string): string {
 
 export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const userIsDirector = isDirector(user);
+  const userCanCreate = canCreateActivity(user);
+  const userCanClose = canCloseActivity(user);
 
   const [records, setRecords] = useState<ActivityRecord[]>([]);
+  const [departmentUsers, setDepartmentUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -71,7 +86,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const deferredSearch = useDeferredValue(searchTerm);
   const [statusFilter, setStatusFilter] = useState<ActivityStatus | 'all'>('all');
   const [servidorFilter, setServidorFilter] = useState<string>('all');
-  const [onlyMine, setOnlyMine] = useState(false);
+  const [onlyMine, setOnlyMine] = useState(() => searchParams.get('mine') === '1');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
@@ -92,7 +107,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     inscricao: '',
     funcionarioId: user?.uid || '',
     funcionarioNome: user?.nome || '',
-    status: 'em_andamento',
+    status: 'pendente',
     descricao: '',
     observacoes: '',
     customFields: {},
@@ -125,6 +140,34 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   useEffect(() => {
     loadActivities();
   }, [loadActivities]);
+
+  // Carrega servidores ativos do departamento para direcionamento de tarefas pelos diretores
+  useEffect(() => {
+    let active = true;
+    const loadDepartmentUsers = async () => {
+      try {
+        const allUsers = await portalBackend.users.list();
+        if (!active) return;
+        const eligible = allUsers.filter(
+          (u) => u.active && (u.role === 'admin' || u.departments.includes(config.id))
+        );
+        setDepartmentUsers(eligible);
+      } catch {
+        // fallback silencioso caso falhe listagem
+      }
+    };
+    loadDepartmentUsers();
+    return () => {
+      active = false;
+    };
+  }, [config.id]);
+
+  // Ativa "Minhas atividades" automaticamente ao abrir via notificação (?mine=1)
+  useEffect(() => {
+    if (searchParams.get('mine') === '1') {
+      setOnlyMine(true);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     return () => {
@@ -244,10 +287,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !quickForm.atividade.trim()) return;
+    if (!user || !userCanCreate || !quickForm.atividade.trim()) return;
 
     setSaving(true);
     try {
+      const assignedUser = departmentUsers.find((u) => u.uid === quickForm.funcionarioId);
       const created = await portalBackend.activities.create(
         {
           ...quickForm,
@@ -256,8 +300,10 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           origem: quickForm.origem.trim(),
           numero: quickForm.numero.trim(),
           inscricao: quickForm.inscricao.trim(),
-          funcionarioId: quickForm.funcionarioId || user.uid,
-          funcionarioNome: quickForm.funcionarioNome.trim() || user.nome,
+          funcionarioId: assignedUser ? assignedUser.uid : quickForm.funcionarioId || user.uid,
+          funcionarioNome: assignedUser
+            ? assignedUser.nome
+            : quickForm.funcionarioNome.trim() || user.nome,
           descricao: quickForm.descricao.trim(),
           observacoes: quickForm.observacoes.trim(),
         },
@@ -273,15 +319,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         inscricao: '',
         funcionarioId: user.uid,
         funcionarioNome: user.nome,
-        status: 'em_andamento',
+        status: 'pendente',
         descricao: '',
         observacoes: '',
         customFields: {},
       });
       setShowQuickAdd(false);
-      showToast('success', 'Atividade registrada com sucesso na planilha.');
+      showToast('success', `Tarefa criada e direcionada para ${created.funcionarioNome}.`);
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Erro ao registrar atividade.');
+      showToast('error', err instanceof Error ? err.message : 'Erro ao registrar tarefa.');
     } finally {
       setSaving(false);
     }
@@ -289,6 +335,10 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleInlineStatusChange = async (record: ActivityRecord, nextStatus: ActivityStatus) => {
     if (record.status === nextStatus || updatingStatusIds[record.id]) return;
+    if (!userCanClose && (isActivityClosed(record.status) || isActivityClosed(nextStatus))) {
+      showToast('error', 'Somente diretores podem encerrar ou reabrir tarefas.');
+      return;
+    }
     setUpdatingStatusIds((prev) => ({ ...prev, [record.id]: true }));
     try {
       const updated = await portalBackend.activities.update(record.id, { status: nextStatus });
@@ -305,6 +355,10 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   };
 
   const openEditModal = (record: ActivityRecord) => {
+    if (!canEditActivity(user, record)) {
+      showToast('error', 'Esta tarefa já foi encerrada. Somente diretores podem alterá-la.');
+      return;
+    }
     setEditingRecord(record);
     setEditDraft({
       departmentId: record.departmentId,
@@ -325,19 +379,38 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRecord || !editDraft || !editDraft.atividade.trim()) return;
+    if (!userCanClose && (isActivityClosed(editingRecord.status) || isActivityClosed(editDraft.status))) {
+      showToast('error', 'Somente diretores podem encerrar ou reabrir tarefas.');
+      return;
+    }
 
     setSaving(true);
     try {
-      const updated = await portalBackend.activities.update(editingRecord.id, {
-        ...editDraft,
-        atividade: editDraft.atividade.trim(),
-        origem: editDraft.origem.trim(),
-        numero: editDraft.numero.trim(),
-        inscricao: editDraft.inscricao.trim(),
-        funcionarioNome: editDraft.funcionarioNome.trim(),
-        descricao: editDraft.descricao.trim(),
-        observacoes: editDraft.observacoes.trim(),
-      });
+      const assignedUser = departmentUsers.find((u) => u.uid === editDraft.funcionarioId);
+      const patch: Partial<ActivityInput> = userIsDirector
+        ? {
+            ...editDraft,
+            atividade: editDraft.atividade.trim(),
+            origem: editDraft.origem.trim(),
+            numero: editDraft.numero.trim(),
+            inscricao: editDraft.inscricao.trim(),
+            funcionarioId: assignedUser ? assignedUser.uid : editDraft.funcionarioId,
+            funcionarioNome: assignedUser ? assignedUser.nome : editDraft.funcionarioNome.trim(),
+            descricao: editDraft.descricao.trim(),
+            observacoes: editDraft.observacoes.trim(),
+          }
+        : {
+            // Servidores podem atualizar status (exceto encerrar), datas, dados e anotações — sem alterar atribuição
+            data: editDraft.data,
+            status: editDraft.status,
+            numero: editDraft.numero.trim(),
+            inscricao: editDraft.inscricao.trim(),
+            descricao: editDraft.descricao.trim(),
+            observacoes: editDraft.observacoes.trim(),
+            customFields: editDraft.customFields,
+          };
+
+      const updated = await portalBackend.activities.update(editingRecord.id, patch);
       setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setEditingRecord(null);
       setEditDraft(null);
@@ -538,29 +611,34 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               Planilha de Controle de Atividades — {config.sigla}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Base unificada com colunas de controle diário, status rápido e exportação para Excel
-              ou CSV.
+              {userIsDirector
+                ? 'Crie, direcione para os servidores e encerre tarefas do setor com exportação para Excel ou CSV.'
+                : 'Atualize o status, datas e observações das tarefas abertas. Criação e encerramento são exclusivos da Diretoria.'}
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap" data-print-hide="true">
-            <button
-              type="button"
-              onClick={() => setShowQuickAdd((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-            >
-              {showQuickAdd ? <X size={15} /> : <Plus size={15} />}
-              <span>{showQuickAdd ? 'Fechar Formulário' : 'Nova Atividade'}</span>
-            </button>
+            {userCanCreate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickAdd((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  {showQuickAdd ? <X size={15} /> : <Plus size={15} />}
+                  <span>{showQuickAdd ? 'Fechar Formulário' : 'Nova Tarefa'}</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setShowImportModal(true)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold transition-colors cursor-pointer"
-            >
-              <UploadCloud size={15} aria-hidden="true" />
-              <span>Importar Planilha</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <UploadCloud size={15} aria-hidden="true" />
+                  <span>Importar Planilha</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -588,8 +666,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           </div>
         </div>
 
-        {/* Formulário de Adição Rápida Inline */}
-        {showQuickAdd && (
+        {/* Formulário de Adição Rápida Inline (exclusivo Diretores) */}
+        {userCanCreate && showQuickAdd && (
           <form
             onSubmit={handleQuickCreate}
             className="bg-blue-50/55 border-b border-blue-200 px-4 sm:px-6 py-5 space-y-4"
@@ -719,16 +797,40 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   htmlFor="qa-funcionario"
                   className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
                 >
-                  Funcionário / Servidor *
+                  Direcionar para Servidor *
                 </label>
-                <input
-                  id="qa-funcionario"
-                  type="text"
-                  required
-                  value={quickForm.funcionarioNome}
-                  onChange={(e) => setQuickForm((p) => ({ ...p, funcionarioNome: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
-                />
+                {departmentUsers.length > 0 ? (
+                  <select
+                    id="qa-funcionario"
+                    required
+                    value={quickForm.funcionarioId}
+                    onChange={(e) => {
+                      const chosen = departmentUsers.find((u) => u.uid === e.target.value);
+                      setQuickForm((p) => ({
+                        ...p,
+                        funcionarioId: chosen?.uid || e.target.value,
+                        funcionarioNome: chosen?.nome || p.funcionarioNome,
+                      }));
+                    }}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                  >
+                    <option value="">Selecionar servidor...</option>
+                    {departmentUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.nome}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="qa-funcionario"
+                    type="text"
+                    required
+                    value={quickForm.funcionarioNome}
+                    onChange={(e) => setQuickForm((p) => ({ ...p, funcionarioNome: e.target.value }))}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                  />
+                )}
               </div>
 
               <div className="sm:col-span-2">
@@ -1010,7 +1112,9 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </h3>
             <p className="mt-1 text-xs text-slate-600">
               {records.length === 0
-                ? 'Clique em "Nova Atividade" para iniciar o controle diário do setor.'
+                ? userCanCreate
+                  ? 'Clique em "Nova Tarefa" para criar e direcionar atividades ao setor.'
+                  : 'Quando a Diretoria atribuir tarefas ao setor, elas aparecerão aqui.'
                 : 'Ajuste a busca ou limpe os filtros para visualizar todos os registros.'}
             </p>
           </div>
@@ -1021,6 +1125,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               {paginatedRecords.map((row) => {
                 const statusMeta = ACTIVITY_STATUS_META[row.status];
                 const canDelete = canDeleteActivity(user, row);
+                const canEdit = canEditActivity(user, row);
+                const rowLocked = !userCanClose && isActivityClosed(row.status);
 
                 return (
                   <li key={row.id} className="p-4 space-y-3 bg-white">
@@ -1089,20 +1195,30 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                     )}
 
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                      <select
-                        aria-label={`Alterar status da atividade ${row.atividade}`}
-                        disabled={Boolean(updatingStatusIds[row.id])}
-                        value={row.status}
-                        onChange={(e) =>
-                          handleInlineStatusChange(row, e.target.value as ActivityStatus)
-                        }
-                        className={`min-h-[40px] px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer disabled:opacity-60 ${statusMeta.bgClass} ${statusMeta.textClass}`}
-                      >
-                        <option value="pendente">Pendente</option>
-                        <option value="em_andamento">Em andamento</option>
-                        <option value="concluida">Concluída</option>
-                        <option value="arquivada">Arquivada</option>
-                      </select>
+                      {rowLocked ? (
+                        <span
+                          title="Tarefa encerrada — somente diretores podem alterar"
+                          className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-full border text-xs font-bold ${statusMeta.bgClass} ${statusMeta.textClass}`}
+                        >
+                          <Lock size={12} aria-hidden="true" />
+                          <span>{statusMeta.label}</span>
+                        </span>
+                      ) : (
+                        <select
+                          aria-label={`Alterar status da atividade ${row.atividade}`}
+                          disabled={Boolean(updatingStatusIds[row.id])}
+                          value={row.status}
+                          onChange={(e) =>
+                            handleInlineStatusChange(row, e.target.value as ActivityStatus)
+                          }
+                          className={`min-h-[40px] px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer disabled:opacity-60 ${statusMeta.bgClass} ${statusMeta.textClass}`}
+                        >
+                          <option value="pendente">Pendente</option>
+                          <option value="em_andamento">Em andamento</option>
+                          {userCanClose && <option value="concluida">Concluída</option>}
+                          {userCanClose && <option value="arquivada">Arquivada</option>}
+                        </select>
+                      )}
 
                       {pendingDeleteId === row.id ? (
                         <div className="flex items-center gap-1.5">
@@ -1125,14 +1241,16 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         </div>
                       ) : (
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(row)}
-                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-xs font-semibold text-slate-700 hover:text-brand-dark cursor-pointer"
-                          >
-                            <Pencil size={14} aria-hidden="true" />
-                            <span>Editar</span>
-                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(row)}
+                              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-xs font-semibold text-slate-700 hover:text-brand-dark cursor-pointer"
+                            >
+                              <Pencil size={14} aria-hidden="true" />
+                              <span>{userIsDirector ? 'Editar' : 'Atualizar'}</span>
+                            </button>
+                          )}
                           {canDelete && (
                             <button
                               type="button"
@@ -1212,6 +1330,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 {paginatedRecords.map((row, idx) => {
                   const statusMeta = ACTIVITY_STATUS_META[row.status];
                   const canDelete = canDeleteActivity(user, row);
+                  const canEdit = canEditActivity(user, row);
+                  const rowLocked = !userCanClose && isActivityClosed(row.status);
 
                   return (
                     <tr
@@ -1252,20 +1372,30 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
                       {/* Edição rápida de status direto na célula */}
                       <td className="px-3.5 py-3 whitespace-nowrap">
-                        <select
-                          aria-label={`Alterar status da atividade ${row.atividade}`}
-                          disabled={Boolean(updatingStatusIds[row.id])}
-                          value={row.status}
-                          onChange={(e) =>
-                            handleInlineStatusChange(row, e.target.value as ActivityStatus)
-                          }
-                          className={`min-h-[30px] px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer disabled:opacity-60 ${statusMeta.bgClass} ${statusMeta.textClass}`}
-                        >
-                          <option value="pendente">Pendente</option>
-                          <option value="em_andamento">Em andamento</option>
-                          <option value="concluida">Concluída</option>
-                          <option value="arquivada">Arquivada</option>
-                        </select>
+                        {rowLocked ? (
+                          <span
+                            title="Tarefa encerrada — somente diretores podem alterar"
+                            className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full border text-[11px] font-bold ${statusMeta.bgClass} ${statusMeta.textClass}`}
+                          >
+                            <Lock size={11} aria-hidden="true" />
+                            <span>{statusMeta.label}</span>
+                          </span>
+                        ) : (
+                          <select
+                            aria-label={`Alterar status da atividade ${row.atividade}`}
+                            disabled={Boolean(updatingStatusIds[row.id])}
+                            value={row.status}
+                            onChange={(e) =>
+                              handleInlineStatusChange(row, e.target.value as ActivityStatus)
+                            }
+                            className={`min-h-[30px] px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer disabled:opacity-60 ${statusMeta.bgClass} ${statusMeta.textClass}`}
+                          >
+                            <option value="pendente">Pendente</option>
+                            <option value="em_andamento">Em andamento</option>
+                            {userCanClose && <option value="concluida">Concluída</option>}
+                            {userCanClose && <option value="arquivada">Arquivada</option>}
+                          </select>
+                        )}
                       </td>
 
                       <td className="px-3.5 py-3 text-slate-600 max-w-[280px]">
@@ -1320,22 +1450,31 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(row)}
-                              aria-label={`Editar atividade ${row.atividade}`}
-                              className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
-                              title="Editar registro"
-                            >
-                              <Pencil size={15} aria-hidden="true" />
-                            </button>
+                            {canEdit ? (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(row)}
+                                aria-label={`Editar atividade ${row.atividade}`}
+                                className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
+                                title={userIsDirector ? 'Editar tarefa' : 'Atualizar dados e datas'}
+                              >
+                                <Pencil size={15} aria-hidden="true" />
+                              </button>
+                            ) : (
+                              <span
+                                title="Tarefa encerrada pela Diretoria"
+                                className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center text-slate-400"
+                              >
+                                <Lock size={14} aria-hidden="true" />
+                              </span>
+                            )}
                             {canDelete && (
                               <button
                                 type="button"
                                 onClick={() => setPendingDeleteId(row.id)}
                                 aria-label={`Excluir atividade ${row.atividade}`}
                                 className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-                                title="Excluir registro"
+                                title="Excluir tarefa"
                               >
                                 <Trash2 size={15} aria-hidden="true" />
                               </button>
@@ -1502,8 +1641,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               >
                 <option value="pendente">Pendente</option>
                 <option value="em_andamento">Em andamento</option>
-                <option value="concluida">Concluída</option>
-                <option value="arquivada">Arquivada</option>
+                {userCanClose && <option value="concluida">Concluída</option>}
+                {userCanClose && <option value="arquivada">Arquivada</option>}
               </select>
             </div>
 
@@ -1519,11 +1658,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 type="text"
                 list={activityDatalistId}
                 required
+                disabled={!userIsDirector}
                 value={editDraft.atividade}
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, atividade: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 text-sm"
               />
             </div>
 
@@ -1538,11 +1678,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 id="ed-origem"
                 type="text"
                 list={origemDatalistId}
+                disabled={!userIsDirector}
                 value={editDraft.origem}
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, origem: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 text-sm"
               />
             </div>
 
@@ -1587,18 +1728,49 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 htmlFor="ed-funcionario"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
               >
-                Funcionário / Servidor *
+                Servidor Responsável *
               </label>
-              <input
-                id="ed-funcionario"
-                type="text"
-                required
-                value={editDraft.funcionarioNome}
-                onChange={(e) =>
-                  setEditDraft((p) => (p ? { ...p, funcionarioNome: e.target.value } : p))
-                }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
+              {userIsDirector && departmentUsers.length > 0 ? (
+                <select
+                  id="ed-funcionario"
+                  required
+                  value={editDraft.funcionarioId}
+                  onChange={(e) => {
+                    const chosen = departmentUsers.find((u) => u.uid === e.target.value);
+                    setEditDraft((p) =>
+                      p
+                        ? {
+                            ...p,
+                            funcionarioId: chosen?.uid || e.target.value,
+                            funcionarioNome: chosen?.nome || p.funcionarioNome,
+                          }
+                        : p
+                    );
+                  }}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                >
+                  {!departmentUsers.some((u) => u.uid === editDraft.funcionarioId) && (
+                    <option value={editDraft.funcionarioId}>{editDraft.funcionarioNome}</option>
+                  )}
+                  {departmentUsers.map((u) => (
+                    <option key={u.uid} value={u.uid}>
+                      {u.nome}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="ed-funcionario"
+                  type="text"
+                  required
+                  disabled={!userIsDirector}
+                  value={editDraft.funcionarioNome}
+                  onChange={(e) =>
+                    setEditDraft((p) => (p ? { ...p, funcionarioNome: e.target.value } : p))
+                  }
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 text-sm"
+                />
+              )}
             </div>
 
             <div className="sm:col-span-2">

@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { WifiOff } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, BellRing, WifiOff, X } from 'lucide-react';
+import { useTaskNotifications } from '../notifications/TaskNotificationsContext';
 import { InstitutionalHeader } from './InstitutionalHeader';
 import { InstitutionalFooter } from './InstitutionalFooter';
 
@@ -9,6 +11,7 @@ interface PortalShellProps {
 }
 
 export const PortalShell: React.FC<PortalShellProps> = ({ children, fullBleed = false }) => {
+  const { latestToast, dismissToast, markTaskSeen } = useTaskNotifications();
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
@@ -49,6 +52,55 @@ export const PortalShell: React.FC<PortalShellProps> = ({ children, fullBleed = 
       <div className={fullBleed ? 'flex-1 flex flex-col' : 'flex-1'}>
         {children}
       </div>
+
+      {/* Alerta flutuante discreto quando uma nova tarefa chega em tempo real */}
+      {latestToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-print-hide="true"
+          className="fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] bg-white rounded-2xl border border-brand-primary/30 shadow-2xl p-4 animate-fade-up"
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 text-brand-primary flex items-center justify-center shrink-0">
+              <BellRing size={17} aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand-primary">
+                  Nova tarefa ({latestToast.departmentId.toUpperCase()})
+                </span>
+                <button
+                  type="button"
+                  onClick={dismissToast}
+                  aria-label="Fechar notificação"
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <p className="text-xs font-bold text-slate-900 mt-0.5 line-clamp-2">
+                {latestToast.atividade}
+              </p>
+              {latestToast.numero && (
+                <p className="text-[11px] font-mono text-slate-500 mt-0.5">{latestToast.numero}</p>
+              )}
+              <Link
+                to={`/${latestToast.departmentId}/atividades?mine=1`}
+                onClick={() => {
+                  markTaskSeen(latestToast.id);
+                  dismissToast();
+                }}
+                className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark hover:text-brand-primary"
+              >
+                <span>Abrir minhas tarefas</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
       <InstitutionalFooter />
     </div>
   );

@@ -2,19 +2,21 @@ import React from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { useAuth } from './AuthContext';
-import { canAccessDepartment, canManageUsers } from './rbac';
+import { canAccessDepartment, canManageUsers, isDirector } from './rbac';
 import type { DepartmentId } from '../types';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
   department?: DepartmentId;
   requireAdmin?: boolean;
+  requireDirector?: boolean;
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   department,
   requireAdmin = false,
+  requireDirector = false,
 }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -42,6 +44,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if (requireAdmin && !canManageUsers(user)) {
     return <AccessDeniedView reason="Esta área é exclusiva para administradores do sistema." />;
+  }
+
+  if (requireDirector && !isDirector(user)) {
+    return <AccessDeniedView reason="Os indicadores gerenciais são exclusivos para diretores." />;
   }
 
   if (department && !canAccessDepartment(user, department)) {

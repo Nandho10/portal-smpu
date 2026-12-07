@@ -4,8 +4,28 @@ export function isAdmin(user: UserProfile | null): boolean {
   return Boolean(user && user.active && user.role === 'admin');
 }
 
+export function isDirector(user: UserProfile | null): boolean {
+  return Boolean(user && user.active && (user.role === 'admin' || user.serverType === 'diretor'));
+}
+
 export function canManageUsers(user: UserProfile | null): boolean {
   return isAdmin(user);
+}
+
+export function canViewIndicators(user: UserProfile | null): boolean {
+  return isDirector(user);
+}
+
+export function canCreateActivity(user: UserProfile | null): boolean {
+  return isDirector(user);
+}
+
+export function canCloseActivity(user: UserProfile | null): boolean {
+  return isDirector(user);
+}
+
+export function isActivityClosed(status: ActivityRecord['status']): boolean {
+  return status === 'concluida' || status === 'arquivada';
 }
 
 export function getAccessibleDepartments(user: UserProfile | null): DepartmentId[] {
@@ -30,7 +50,13 @@ export function canAccessTool(user: UserProfile | null, tool: ToolDefinition): b
 
 export function canDeleteActivity(user: UserProfile | null, activity: ActivityRecord): boolean {
   if (!user || !user.active) return false;
-  if (user.role === 'admin') return true;
+  if (!isDirector(user)) return false;
+  return canAccessDepartment(user, activity.departmentId);
+}
+
+export function canEditActivity(user: UserProfile | null, activity: ActivityRecord): boolean {
+  if (!user || !user.active) return false;
   if (!canAccessDepartment(user, activity.departmentId)) return false;
-  return user.role === 'gestor' || activity.createdBy === user.uid;
+  if (isDirector(user)) return true;
+  return !isActivityClosed(activity.status);
 }

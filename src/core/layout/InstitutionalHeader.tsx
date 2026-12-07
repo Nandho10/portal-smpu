@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Bell,
+  BellRing,
   Building2,
   Check,
   ChevronDown,
@@ -15,15 +17,26 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { canManageUsers, getAccessibleDepartments } from '../auth/rbac';
-import { USER_ROLE_LABELS } from '../types';
+import { useTaskNotifications } from '../notifications/TaskNotificationsContext';
+import { ACTIVITY_STATUS_META, USER_ROLE_LABELS } from '../types';
 import { Modal } from '../../shared/components/Modal';
 
 export const InstitutionalHeader: React.FC = () => {
   const { user, signOut, changePassword, provider } = useAuth();
+  const {
+    assignedTasks,
+    unreadIds,
+    unreadCount,
+    browserPermission,
+    requestBrowserPermission,
+    markTaskSeen,
+    markAllSeen,
+  } = useTaskNotifications();
   const location = useLocation();
   const navigate = useNavigate();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [currentPwd, setCurrentPwd] = useState('');
@@ -34,11 +47,30 @@ export const InstitutionalHeader: React.FC = () => {
     null
   );
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const notifDropdownRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
 
   const accessibleDepartments = getAccessibleDepartments(user);
   const userIsAdmin = canManageUsers(user);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (notifDropdownRef.current && !notifDropdownRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [notifOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -275,9 +307,151 @@ export const InstitutionalHeader: React.FC = () => {
             </nav>
           )}
 
-          {/* Área do Usuário */}
+          {/* Área do Usuário + Notificações de Tarefas */}
           {user && (
             <div className="flex items-center gap-2">
+              {/* Sino de Notificações (Alertas no Windows / Navegador + Tarefas Atribuídas) */}
+              <div className="relative" ref={notifDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setNotifOpen((prev) => !prev);
+                  }}
+                  aria-expanded={notifOpen}
+                  aria-haspopup="menu"
+                  aria-label={`Notificações de tarefas${unreadCount > 0 ? ` (${unreadCount} novas)` : ''}`}
+                  title="Minhas tarefas e notificações no Windows"
+                  className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-white/20 bg-white/10 hover:bg-white/18 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  {unreadCount > 0 ? (
+                    <BellRing size={17} className="text-brand-sky" aria-hidden="true" />
+                  ) : (
+                    <Bell size={17} aria-hidden="true" />
+                  )}
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs tabular-nums">
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white text-slate-800 rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50">
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-slate-900">
+                          Minhas Tarefas ({assignedTasks.length})
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Tarefas abertas direcionadas para você
+                        </p>
+                      </div>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllSeen}
+                          className="text-[11px] font-bold text-brand-primary hover:underline cursor-pointer"
+                        >
+                          Marcar lidas
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Status / Ativação de Notificações no Windows / Navegador */}
+                    {browserPermission !== 'unsupported' && (
+                      <div className="px-4 py-2.5 border-b border-slate-200 bg-blue-50/55">
+                        {browserPermission === 'granted' ? (
+                          <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-700">
+                            <Check size={14} aria-hidden="true" />
+                            <span>Alertas no Windows e navegador ativados</span>
+                          </div>
+                        ) : browserPermission === 'denied' ? (
+                          <p className="text-[11px] text-amber-800 leading-snug">
+                            Alertas bloqueados no navegador. Libere em{' '}
+                            <strong>Configurações do site → Notificações</strong> para receber avisos no Windows.
+                          </p>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-700 leading-snug">
+                              Receba alertas no Windows quando chegar tarefa:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={requestBrowserPermission}
+                              className="px-2.5 py-1.5 rounded-lg bg-brand-dark hover:bg-brand-darker text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                            >
+                              Ativar
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Lista de Tarefas Atribuídas */}
+                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                      {assignedTasks.length === 0 ? (
+                        <div className="px-4 py-8 text-center">
+                          <Bell size={22} className="mx-auto text-slate-300" aria-hidden="true" />
+                          <p className="text-xs font-bold text-slate-700 mt-2">
+                            Nenhuma tarefa pendente
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Quando a Diretoria atribuir uma tarefa, ela aparecerá aqui.
+                          </p>
+                        </div>
+                      ) : (
+                        assignedTasks.slice(0, 12).map((task) => {
+                          const isUnread = unreadIds.has(task.id);
+                          const statusMeta = ACTIVITY_STATUS_META[task.status];
+                          return (
+                            <button
+                              key={task.id}
+                              type="button"
+                              onClick={() => {
+                                markTaskSeen(task.id);
+                                setNotifOpen(false);
+                                navigate(`/${task.departmentId}/atividades?mine=1`);
+                              }}
+                              className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer ${
+                                isUnread ? 'bg-blue-50/40' : 'bg-white'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5">
+                                  {isUnread && (
+                                    <span className="w-2 h-2 rounded-full bg-brand-primary shrink-0" />
+                                  )}
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-extrabold uppercase">
+                                    {task.departmentId}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${statusMeta.bgClass} ${statusMeta.textClass}`}
+                                  >
+                                    {statusMeta.label}
+                                  </span>
+                                </span>
+                                <span className="text-[10px] font-mono text-slate-500">
+                                  {task.data ? task.data.split('-').reverse().join('/') : ''}
+                                </span>
+                              </div>
+                              <p className="text-xs font-bold text-slate-900 mt-1 line-clamp-2">
+                                {task.atividade}
+                              </p>
+                              {(task.numero || task.origem) && (
+                                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                  {[task.origem, task.numero].filter(Boolean).join(' • ')}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="relative" ref={dropdownRef}>
                 <button
                   ref={menuTriggerRef}

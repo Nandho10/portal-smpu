@@ -81,9 +81,14 @@ rules_version = '2';
 //   - createdBy: string (required, immutable, 1..128 chars, == auth.uid on create)
 //
 // Workflow Note:
-//   Free transitions among the 4 valid `status` values are intentionally
-//   permitted to support spreadsheet-style activity tracking (ActivitySheet),
-//   such as logging already-finished items or reopening completed tasks.
+//   Only active Directors (`role == 'admin'` or `serverType == 'diretor'`) with
+//   department access may create, close (`concluida` | `arquivada`), reopen,
+//   reassign (`funcionarioId` | `funcionarioNome`), or delete activities.
+//   Active non-director staff with department access may update open activities
+//   (`pendente` | `em_andamento`) within their department without closing them
+//   or modifying assignment/department. Active users may also read activities
+//   assigned to them (`funcionarioId == request.auth.uid`) for real-time
+//   notification listeners.
 //
 // -----------------------------------------------------------------------------
 //
@@ -139,6 +144,12 @@ service cloud.firestore {
 
     function isGestor() {
       return isActivePortalUser() && currentUserData().role == 'gestor';
+    }
+
+    function isDirector() {
+      return isActivePortalUser() &&
+             (currentUserData().role == 'admin' ||
+              ('serverType' in currentUserData() && currentUserData().serverType == 'diretor'));
     }
 
     // Active admins short-circuit to true (allowing unfiltered cross-department
@@ -286,6 +297,10 @@ service cloud.firestore {
     function isValidActivityStatus(status) {
       return status is string &&
              status in ['pendente', 'em_andamento', 'concluida', 'arquivada'];
+    }
+
+    function isClosedActivityStatus(status) {
+      return status in ['concluida', 'arquivada'];
     }
 
     function isValidIntegrationMode(mode) {
@@ -595,32 +610,45 @@ service cloud.firestore {
     // Collection 2: portal_activities/{activityId}
     // =========================================================================
     match /portal_activities/{activityId} {
-      // Scoped strictly to active users with access to the activity's department.
-      // Admins can also run cross-department queries across all activities.
-      allow read: if hasDepartmentAccess(resource.data.departmentId);
+      // Scoped to active users with access to the activity's department, OR to
+      // the active user assigned to the activity (enables real-time
+      // `where('funcionarioId', '==', auth.uid)` notification listeners without
+      // composite index requirements). Admins can also query across departments.
+      allow read: if hasDepartmentAccess(resource.data.departmentId) ||
+                     (isActivePortalUser() && resource.data.funcionarioId == request.auth.uid);
 
-      // Active users with department access can create activities attributed to themselves.
-      allow create: if hasDepartmentAccess(request.resource.data.departmentId) &&
+      // Only active directors with access to the target department can create
+      // activities attributed to themselves.
+      allow create: if isDirector() &&
+                       hasDepartmentAccess(request.resource.data.departmentId) &&
                        isValidPortalActivity(request.resource.data) &&
                        request.resource.data.createdBy == request.auth.uid &&
                        isRecentIfTimestamp(request.resource.data.createdAt) &&
                        isRecentIfTimestamp(request.resource.data.updatedAt);
 
-      // Active users with access to the existing department can update activities.
-      // Non-admins cannot move an activity to another department, and authorship
+      // Active directors with department access can update activities (only
+      // admins may move an activity across departments). Non-director staff
+      // with department access can update only open activities within the same
+      // department without closing them or changing assignment. Authorship
       // (`createdBy`, `createdAt`) is immutable for all roles.
       allow update: if hasDepartmentAccess(resource.data.departmentId) &&
                        isValidPortalActivity(request.resource.data) &&
                        areImmutableFieldsUnchanged(['createdAt', 'createdBy']) &&
-                       (request.resource.data.departmentId == resource.data.departmentId ||
-                        isAdmin()) &&
-                       isRecentIfTimestamp(request.resource.data.updatedAt);
+                       isRecentIfTimestamp(request.resource.data.updatedAt) &&
+                       (
+                         (isDirector() &&
+                          (request.resource.data.departmentId == resource.data.departmentId ||
+                           isAdmin())) ||
+                         (!isDirector() &&
+                          request.resource.data.departmentId == resource.data.departmentId &&
+                          !isClosedActivityStatus(resource.data.status) &&
+                          !isClosedActivityStatus(request.resource.data.status) &&
+                          areImmutableFieldsUnchanged(['funcionarioId', 'funcionarioNome']))
+                       );
 
-      // Active admins can delete any activity; active gestors can delete any
-      // activity in their departments; active servidores can delete their own.
-      allow delete: if isAdmin() ||
-                       (hasDepartmentAccess(resource.data.departmentId) &&
-                        (isGestor() || resource.data.createdBy == request.auth.uid));
+      // Only active directors with access to the activity's department can delete it.
+      allow delete: if isDirector() &&
+                       hasDepartmentAccess(resource.data.departmentId);
     }
 
     // =========================================================================

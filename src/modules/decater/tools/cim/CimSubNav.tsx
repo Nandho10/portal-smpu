@@ -1,6 +1,8 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { BarChart3, ClipboardList, FileEdit } from 'lucide-react';
+import { useAuth } from '../../../../core/auth/AuthContext';
+import { canViewIndicators } from '../../../../core/auth/rbac';
 
 export const CIM_BASE_PATH = '/decater/ferramentas/cim';
 
@@ -17,6 +19,8 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
   activeDocIndex,
   onTabClick,
 }) => {
+  const { user } = useAuth();
+  const showDashboard = canViewIndicators(user);
   const location = useLocation();
   const currentPath = location.pathname;
   const currentSearch = location.search;
@@ -48,18 +52,20 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
             <span>Geral (Cadastros)</span>
           </Link>
 
-          <Link
-            to={`${CIM_BASE_PATH}/dashboard`}
-            aria-current={isDashboardPage ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
-              isDashboardPage
-                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
-                : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
-            }`}
-          >
-            <BarChart3 size={14} aria-hidden="true" />
-            <span>Dashboard CIM</span>
-          </Link>
+          {showDashboard && (
+            <Link
+              to={`${CIM_BASE_PATH}/dashboard`}
+              aria-current={isDashboardPage ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                isDashboardPage
+                  ? 'border-brand-primary text-brand-dark bg-blue-50/40'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+              }`}
+            >
+              <BarChart3 size={14} aria-hidden="true" />
+              <span>Dashboard CIM</span>
+            </Link>
+          )}
 
           {isFormPage && !hasMultiDocs && (
             <Link

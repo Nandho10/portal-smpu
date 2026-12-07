@@ -1,6 +1,8 @@
 import React from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { ArrowLeft, BarChart3, Building2, ClipboardList, Globe2, Wrench } from 'lucide-react';
+import { useAuth } from '../../core/auth/AuthContext';
+import { canViewIndicators } from '../../core/auth/rbac';
 import { PortalShell } from '../../core/layout/PortalShell';
 import { useTools } from '../../core/registry/ToolsContext';
 import type { DepartmentModuleConfig } from '../../core/types';
@@ -10,10 +12,12 @@ interface DepartmentWorkspaceLayoutProps {
 }
 
 export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps> = ({ config }) => {
+  const { user } = useAuth();
   const location = useLocation();
   const { getDepartmentTools } = useTools();
   const basePath = `/${config.id}`;
   const activeTools = getDepartmentTools(config.id, false);
+  const showIndicators = canViewIndicators(user);
 
   const isActivitiesTab =
     location.pathname === basePath || location.pathname === `${basePath}/atividades`;
@@ -114,18 +118,20 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
               <span>Registro de Atividades</span>
             </Link>
 
-            <Link
-              to={`${basePath}/indicadores`}
-              aria-current={isIndicatorsTab ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
-                isIndicatorsTab
-                  ? 'border-brand-primary text-brand-dark bg-blue-50/40'
-                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
-              }`}
-            >
-              <BarChart3 size={15} aria-hidden="true" />
-              <span>Indicadores</span>
-            </Link>
+            {showIndicators && (
+              <Link
+                to={`${basePath}/indicadores`}
+                aria-current={isIndicatorsTab ? 'page' : undefined}
+                className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  isIndicatorsTab
+                    ? 'border-brand-primary text-brand-dark bg-blue-50/40'
+                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                }`}
+              >
+                <BarChart3 size={15} aria-hidden="true" />
+                <span>Indicadores</span>
+              </Link>
+            )}
 
             <Link
               to={`${basePath}/ferramentas`}

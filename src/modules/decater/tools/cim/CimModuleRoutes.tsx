@@ -1,7 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '../../../../core/auth/AuthContext';
-import { canAccessTool } from '../../../../core/auth/rbac';
+import { canAccessTool, canViewIndicators } from '../../../../core/auth/rbac';
 import { useTools } from '../../../../core/registry/ToolsContext';
 import { EmbeddedToolView } from '../../../../shared/components/EmbeddedToolView';
 
@@ -67,7 +67,16 @@ export const CimModuleRoutes: React.FC = () => {
     <Suspense fallback={<CimLoader />}>
       <Routes>
         <Route index element={<CimListPage />} />
-        <Route path="dashboard" element={<CimDashboardPage />} />
+        <Route
+          path="dashboard"
+          element={
+            canViewIndicators(user) ? (
+              <CimDashboardPage />
+            ) : (
+              <Navigate to="/decater/ferramentas/cim" replace />
+            )
+          }
+        />
         <Route path="form" element={<CimFormPage />} />
         <Route path="*" element={<Navigate to="/decater/ferramentas/cim" replace />} />
       </Routes>

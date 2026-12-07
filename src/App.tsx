@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './core/auth/AuthContext';
 import { ProtectedRoute } from './core/auth/ProtectedRoute';
 import { ErrorBoundary } from './core/layout/ErrorBoundary';
+import { TaskNotificationsProvider } from './core/notifications/TaskNotificationsContext';
 import { ToolsProvider } from './core/registry/ToolsContext';
 import { LoginPage } from './modules/auth/LoginPage';
 
@@ -87,8 +88,9 @@ export function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <ToolsProvider>
-          <BrowserRouter>
+        <TaskNotificationsProvider>
+          <ToolsProvider>
+            <BrowserRouter>
             <Suspense fallback={<RouteLoader />}>
               <Routes>
               {/* Autenticação */}
@@ -125,7 +127,14 @@ export function App() {
               >
                 <Route index element={<Navigate to="/decater/atividades" replace />} />
                 <Route path="atividades" element={<DecaterActivitiesPage />} />
-                <Route path="indicadores" element={<DecaterIndicatorsPage />} />
+                <Route
+                  path="indicadores"
+                  element={
+                    <ProtectedRoute department="decater" requireDirector>
+                      <DecaterIndicatorsPage />
+                    </ProtectedRoute>
+                  }
+                />
                 <Route path="ferramentas" element={<DecaterToolsPage />} />
                 <Route path="ferramentas/cim/*" element={<CimModuleRoutes />} />
                 <Route path="ferramentas/arquivos" element={<FileExplorerPage />} />
@@ -143,7 +152,14 @@ export function App() {
               >
                 <Route index element={<Navigate to="/degeo/atividades" replace />} />
                 <Route path="atividades" element={<DegeoActivitiesPage />} />
-                <Route path="indicadores" element={<DegeoIndicatorsPage />} />
+                <Route
+                  path="indicadores"
+                  element={
+                    <ProtectedRoute department="degeo" requireDirector>
+                      <DegeoIndicatorsPage />
+                    </ProtectedRoute>
+                  }
+                />
                 <Route path="ferramentas" element={<DegeoToolsPage />} />
                 <Route path="ferramentas/arquivos" element={<FileExplorerPage />} />
                 <Route path="ferramentas/:slug" element={<DegeoDynamicToolPage />} />
@@ -153,8 +169,9 @@ export function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Suspense>
-          </BrowserRouter>
-        </ToolsProvider>
+            </BrowserRouter>
+          </ToolsProvider>
+        </TaskNotificationsProvider>
       </AuthProvider>
     </ErrorBoundary>
   );
