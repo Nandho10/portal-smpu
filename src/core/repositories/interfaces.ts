@@ -13,7 +13,7 @@ import type { BackendProviderType } from '../config/env';
 export interface AuthRepository {
   getCurrentUser(): Promise<UserProfile | null>;
   onAuthStateChange(callback: (user: UserProfile | null) => void): () => void;
-  signIn(email: string, password: string): Promise<UserProfile>;
+  signIn(email: string, password: string, rememberMe?: boolean): Promise<UserProfile>;
   register(input: SelfRegisterInput): Promise<void>;
   signOut(): Promise<void>;
   sendPasswordReset(email: string): Promise<void>;

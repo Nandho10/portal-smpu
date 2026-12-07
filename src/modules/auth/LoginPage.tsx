@@ -22,6 +22,9 @@ import type { LocalUserRecord } from '../../core/repositories/local/seedData';
 
 type AuthMode = 'login' | 'register' | 'reset';
 
+const REMEMBER_ME_KEY = 'portal_smpu_remember_me';
+const SAVED_EMAIL_KEY = 'portal_smpu_saved_email';
+
 const SERVER_TYPE_OPTIONS: { value: ServerType; label: string; hint: string }[] = [
   { value: 'cadastrador', label: SERVER_TYPE_LABELS.cadastrador, hint: 'Cadastro territorial / CIM' },
   { value: 'estagiario', label: SERVER_TYPE_LABELS.estagiario, hint: 'Apoio técnico e operacional' },
@@ -41,7 +44,21 @@ export const LoginPage: React.FC = () => {
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [nome, setNome] = useState('');
-  const [email, setEmail] = useState('');
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(REMEMBER_ME_KEY);
+      return stored === null ? true : stored === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [email, setEmail] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SAVED_EMAIL_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [serverType, setServerType] = useState<ServerType>('cadastrador');
@@ -82,7 +99,17 @@ export const LoginPage: React.FC = () => {
     setErrorMessage('');
     setSubmitting(true);
     try {
-      await signIn(targetEmail, targetPassword);
+      await signIn(targetEmail, targetPassword, rememberMe);
+      try {
+        localStorage.setItem(REMEMBER_ME_KEY, String(rememberMe));
+        if (rememberMe) {
+          localStorage.setItem(SAVED_EMAIL_KEY, targetEmail.trim().toLowerCase());
+        } else {
+          localStorage.removeItem(SAVED_EMAIL_KEY);
+        }
+      } catch {
+        // ignora erro de localStorage
+      }
       navigate(fromPath, { replace: true });
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Não foi possível realizar o login.');
@@ -478,6 +505,19 @@ export const LoginPage: React.FC = () => {
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
+
+                {mode === 'login' && (
+                  <label className="mt-3 inline-flex items-center gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                    <input
+                      id="login-remember-me"
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 accent-brand-primary cursor-pointer"
+                    />
+                    <span>Lembrar de mim neste computador (manter conectado)</span>
+                  </label>
+                )}
               </div>
             )}
 

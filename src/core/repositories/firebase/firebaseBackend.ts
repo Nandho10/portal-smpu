@@ -1,10 +1,13 @@
 import {
   EmailAuthProvider,
+  browserLocalPersistence,
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
   deleteUser,
   onAuthStateChanged,
   reauthenticateWithCredential,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   updatePassword,
@@ -84,8 +87,9 @@ export const firebaseBackend: PortalBackend = {
       });
     },
 
-    async signIn(email, password) {
+    async signIn(email, password, rememberMe = true) {
       const { auth } = getFirebaseServices();
+      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
       const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
       const profile = await fetchUserProfile(credential.user.uid);
       if (!profile) {

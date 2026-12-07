@@ -6,7 +6,7 @@ interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
   provider: 'firebase' | 'local';
-  signIn: (email: string, password: string) => Promise<UserProfile>;
+  signIn: (email: string, password: string, rememberMe?: boolean) => Promise<UserProfile>;
   register: (input: SelfRegisterInput) => Promise<void>;
   signOut: () => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
@@ -27,8 +27,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return unsubscribe;
   }, []);
 
-  const signIn = async (email: string, password: string) => {
-    const profile = await portalBackend.auth.signIn(email, password);
+  const signIn = async (email: string, password: string, rememberMe = true) => {
+    const profile = await portalBackend.auth.signIn(email, password, rememberMe);
     setUser(profile);
     return profile;
   };

@@ -75,7 +75,7 @@ export const localBackend: PortalBackend = {
 
   auth: {
     async getCurrentUser() {
-      const uid = localStorage.getItem(KEYS.sessionUid);
+      const uid = sessionStorage.getItem(KEYS.sessionUid) || localStorage.getItem(KEYS.sessionUid);
       if (!uid) return null;
       const users = ensureUsers();
       const found = users.find((u) => u.uid === uid && u.active);
@@ -90,7 +90,7 @@ export const localBackend: PortalBackend = {
       };
     },
 
-    async signIn(email, password) {
+    async signIn(email, password, rememberMe = true) {
       const normalizedEmail = email.trim().toLowerCase();
       const users = ensureUsers();
       const match = users.find((u) => u.email.toLowerCase() === normalizedEmail);
@@ -113,7 +113,13 @@ export const localBackend: PortalBackend = {
         throw new Error('Seu usuário está desativado. Contate o diretor ou administrador da SMPU.');
       }
 
-      localStorage.setItem(KEYS.sessionUid, match.uid);
+      if (rememberMe) {
+        localStorage.setItem(KEYS.sessionUid, match.uid);
+        sessionStorage.removeItem(KEYS.sessionUid);
+      } else {
+        sessionStorage.setItem(KEYS.sessionUid, match.uid);
+        localStorage.removeItem(KEYS.sessionUid);
+      }
       const profile = stripPassword(match);
       emitAuthChange(profile);
       return profile;
@@ -164,6 +170,7 @@ export const localBackend: PortalBackend = {
 
     async signOut() {
       localStorage.removeItem(KEYS.sessionUid);
+      sessionStorage.removeItem(KEYS.sessionUid);
       emitAuthChange(null);
     },
 
