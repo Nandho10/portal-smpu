@@ -55,12 +55,34 @@ export const portalBackend: PortalBackend = {
   activities: {
     listByDepartment: (departmentId) =>
       loadBackend().then((b) => b.activities.listByDepartment(departmentId)),
+    subscribeByDepartment: (departmentId, onData, onError) => {
+      let unsubscribed = false;
+      let innerUnsub: (() => void) | null = null;
+
+      loadBackend()
+        .then((b) => {
+          if (unsubscribed) return;
+          innerUnsub = b.activities.subscribeByDepartment(departmentId, onData, onError);
+        })
+        .catch((err) => {
+          console.error('Erro ao iniciar sincronização de atividades:', err);
+          if (!unsubscribed) {
+            onError?.(err instanceof Error ? err : new Error('Erro ao sincronizar atividades.'));
+          }
+        });
+
+      return () => {
+        unsubscribed = true;
+        innerUnsub?.();
+      };
+    },
     countByDepartment: (departmentId) =>
       loadBackend().then((b) => b.activities.countByDepartment(departmentId)),
     create: (input, actorUid) => loadBackend().then((b) => b.activities.create(input, actorUid)),
     createBatch: (inputs, actorUid) =>
       loadBackend().then((b) => b.activities.createBatch(inputs, actorUid)),
     update: (id, patch) => loadBackend().then((b) => b.activities.update(id, patch)),
+    archiveMany: (ids) => loadBackend().then((b) => b.activities.archiveMany(ids)),
     remove: (id) => loadBackend().then((b) => b.activities.remove(id)),
   },
   tools: {

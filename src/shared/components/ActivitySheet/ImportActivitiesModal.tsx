@@ -13,6 +13,7 @@ import { Modal } from '../Modal';
 interface ImportActivitiesModalProps {
   config: DepartmentModuleConfig;
   currentUser: { uid: string; nome: string };
+  departmentUsers?: Array<{ uid: string; nome: string }>;
   onClose: () => void;
   onImportConfirm: (rows: ActivityInput[]) => Promise<void>;
 }
@@ -20,6 +21,7 @@ interface ImportActivitiesModalProps {
 export const ImportActivitiesModal: React.FC<ImportActivitiesModalProps> = ({
   config,
   currentUser,
+  departmentUsers = [],
   onClose,
   onImportConfirm,
 }) => {
@@ -41,7 +43,8 @@ export const ImportActivitiesModal: React.FC<ImportActivitiesModalProps> = ({
         file,
         config.id,
         currentUser,
-        config.extraColumns
+        config.extraColumns,
+        departmentUsers
       );
       if (result.rows.length === 0) {
         setError('Nenhum registro válido de atividade foi encontrado na planilha.');

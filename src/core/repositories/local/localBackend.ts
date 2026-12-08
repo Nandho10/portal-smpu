@@ -21,6 +21,13 @@ const KEYS = {
 
 type AuthListener = (user: UserProfile | null) => void;
 const authListeners = new Set<AuthListener>();
+const ACTIVITIES_EVENT = 'smpu_portal_activities_changed';
+
+function notifyActivitiesChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(ACTIVITIES_EVENT));
+  }
+}
 
 function stripPassword(record: LocalUserRecord): UserProfile {
   const { password: _password, ...profile } = record;
@@ -305,8 +312,40 @@ export const localBackend: PortalBackend = {
         .filter((a) => a.departmentId === departmentId)
         .sort((a, b) => {
           if (a.data !== b.data) return b.data.localeCompare(a.data);
-          return b.createdAt.localeCompare(a.createdAt);
+          return (b.createdAt || '').localeCompare(a.createdAt || '');
         });
+    },
+
+    subscribeByDepartment(departmentId: DepartmentId, onData) {
+      const emit = () => {
+        const list = ensureActivities()
+          .filter((a) => a.departmentId === departmentId)
+          .sort((a, b) => {
+            if (a.data !== b.data) return b.data.localeCompare(a.data);
+            return (b.createdAt || '').localeCompare(a.createdAt || '');
+          });
+        onData(list);
+      };
+
+      emit();
+
+      if (typeof window === 'undefined') {
+        return () => {};
+      }
+
+      const handleLocalChange = () => emit();
+      const handleStorage = (e: StorageEvent) => {
+        if (e.key === KEYS.activities) emit();
+      };
+      window.addEventListener(ACTIVITIES_EVENT, handleLocalChange);
+      window.addEventListener('storage', handleStorage);
+      const timer = window.setInterval(emit, 10000);
+
+      return () => {
+        window.removeEventListener(ACTIVITIES_EVENT, handleLocalChange);
+        window.removeEventListener('storage', handleStorage);
+        window.clearInterval(timer);
+      };
     },
 
     async countByDepartment(departmentId: DepartmentId) {
@@ -324,6 +363,7 @@ export const localBackend: PortalBackend = {
         createdBy: actorUid,
       };
       writeJson(KEYS.activities, [record, ...all]);
+      notifyActivitiesChanged();
       return record;
     },
 
@@ -339,6 +379,7 @@ export const localBackend: PortalBackend = {
         createdBy: actorUid,
       }));
       writeJson(KEYS.activities, [...created, ...all]);
+      notifyActivitiesChanged();
       return created;
     },
 
@@ -355,7 +396,19 @@ export const localBackend: PortalBackend = {
       };
       all[index] = updated;
       writeJson(KEYS.activities, all);
+      notifyActivitiesChanged();
       return updated;
+    },
+
+    async archiveMany(ids: string[]) {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const updatedAt = new Date().toISOString();
+      const all = ensureActivities().map((item) =>
+        idSet.has(item.id) ? { ...item, status: 'arquivada' as const, updatedAt } : item
+      );
+      writeJson(KEYS.activities, all);
+      notifyActivitiesChanged();
     },
 
     async remove(id: string) {
@@ -364,6 +417,7 @@ export const localBackend: PortalBackend = {
         KEYS.activities,
         all.filter((a) => a.id !== id)
       );
+      notifyActivitiesChanged();
     },
   },
 

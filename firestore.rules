@@ -92,7 +92,9 @@ rules_version = '2';
 //   `customFields`), or delete activities (only active admins may change
 //   `departmentId`). Active non-director staff with department access may
 //   update only open activities (`pendente` | `em_andamento`) assigned to
-//   themselves (`funcionarioId == request.auth.uid`), modifying ONLY the
+//   themselves (`funcionarioId == request.auth.uid`, or legacy/imported tasks
+//   without `funcionarioId` whose `funcionarioNome` matches the user's `nome`,
+//   trimmed and case-insensitive), modifying ONLY the
 //   allowlisted fields (`status`, `dataEntrega`, `entreguePor`, `observacoes`,
 //   `updatedAt`); they may keep the task open (`pendente` | `em_andamento`) or
 //   deliver/finalize it as `concluida` by providing a valid `dataEntrega`
@@ -170,6 +172,27 @@ service cloud.firestore {
              (currentUserData().role == 'admin' ||
               (currentUserData().departments is list &&
                deptId in currentUserData().departments));
+    }
+
+    // Matches tasks assigned directly by UID, or legacy/spreadsheet-imported
+    // tasks where `funcionarioId` is absent, null, or empty and `funcionarioNome`
+    // matches the active user's `nome` (trimmed, case-insensitive).
+    function isAssignedToCurrentUser(data) {
+      return isActivePortalUser() &&
+             (
+               ('funcionarioId' in data &&
+                data.funcionarioId == request.auth.uid) ||
+               ((!('funcionarioId' in data) ||
+                 data.funcionarioId == null ||
+                 data.funcionarioId == '') &&
+                'funcionarioNome' in data &&
+                data.funcionarioNome is string &&
+                data.funcionarioNome.trim().size() > 0 &&
+                'nome' in currentUserData() &&
+                currentUserData().nome is string &&
+                currentUserData().nome.trim().size() > 0 &&
+                data.funcionarioNome.trim().lower() == currentUserData().nome.trim().lower())
+             );
     }
 
     // Prevent an active admin from accidentally demoting or deactivating
@@ -651,9 +674,11 @@ service cloud.firestore {
       // admins may move an activity across departments), including opening,
       // finalizing, reopening, or archiving. Non-director staff with department
       // access may update only open activities assigned to themselves
-      // (`funcionarioId == request.auth.uid`) and may modify ONLY the strict
-      // allowlist `['status', 'dataEntrega', 'entreguePor', 'observacoes',
-      // 'updatedAt']` (all other fields — `data`, `atividade`, `origem`,
+      // (`isAssignedToCurrentUser(resource.data)` — matching
+      // `funcionarioId == request.auth.uid`, or `funcionarioNome` trimmed and
+      // case-insensitive when `funcionarioId` is absent, null, or empty) and
+      // may modify ONLY the strict allowlist `['status', 'dataEntrega',
+      // 'entreguePor', 'observacoes', 'updatedAt']` (all other fields — `data`, `atividade`, `origem`,
       // `numero`, `inscricao`, `funcionarioId`, `funcionarioNome`, `descricao`,
       // `customFields`, `departmentId`, `createdAt`, `createdBy` — must remain
       // unchanged). Staff may keep status open ('pendente' | 'em_andamento')
@@ -672,8 +697,7 @@ service cloud.firestore {
                            isAdmin())) ||
                          (!isDirector() &&
                           !isClosedActivityStatus(resource.data.status) &&
-                          'funcionarioId' in resource.data &&
-                          resource.data.funcionarioId == request.auth.uid &&
+                          isAssignedToCurrentUser(resource.data) &&
                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                             'status', 'dataEntrega', 'entreguePor', 'observacoes', 'updatedAt'
                           ]) &&

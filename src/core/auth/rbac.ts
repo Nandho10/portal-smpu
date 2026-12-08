@@ -28,6 +28,10 @@ export function canReopenActivity(user: UserProfile | null): boolean {
   return isDirector(user);
 }
 
+export function canArchiveActivity(user: UserProfile | null): boolean {
+  return isDirector(user);
+}
+
 export function isActivityAssignedToUser(
   user: UserProfile | null,
   activity: Pick<ActivityRecord, 'funcionarioId' | 'funcionarioNome'>

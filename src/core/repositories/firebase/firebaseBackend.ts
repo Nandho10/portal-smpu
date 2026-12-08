@@ -20,6 +20,7 @@ import {
   getCountFromServer,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   setDoc,
   updateDoc,
@@ -319,8 +320,31 @@ export const firebaseBackend: PortalBackend = {
         .map((d) => ({ ...(d.data() as Omit<ActivityRecord, 'id'>), id: d.id }))
         .sort((a, b) => {
           if (a.data !== b.data) return b.data.localeCompare(a.data);
-          return b.createdAt.localeCompare(a.createdAt);
+          return (b.createdAt || '').localeCompare(a.createdAt || '');
         });
+    },
+
+    subscribeByDepartment(departmentId: DepartmentId, onData, onError) {
+      const { db } = getFirebaseServices();
+      const q = query(
+        collection(db, COLLECTIONS.activities),
+        where('departmentId', '==', departmentId)
+      );
+      return onSnapshot(
+        q,
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({ ...(d.data() as Omit<ActivityRecord, 'id'>), id: d.id }))
+            .sort((a, b) => {
+              if (a.data !== b.data) return b.data.localeCompare(a.data);
+              return (b.createdAt || '').localeCompare(a.createdAt || '');
+            });
+          onData(list);
+        },
+        (err) => {
+          onError?.(err);
+        }
+      );
     },
 
     async countByDepartment(departmentId: DepartmentId) {
@@ -381,6 +405,25 @@ export const firebaseBackend: PortalBackend = {
       await updateDoc(ref, { ...patch, updatedAt });
       const snap = await getDoc(ref);
       return { ...(snap.data() as Omit<ActivityRecord, 'id'>), id: snap.id };
+    },
+
+    async archiveMany(ids: string[]) {
+      if (ids.length === 0) return;
+      const { db } = getFirebaseServices();
+      const updatedAt = new Date().toISOString();
+      const CHUNK_SIZE = 450;
+
+      for (let offset = 0; offset < ids.length; offset += CHUNK_SIZE) {
+        const chunk = ids.slice(offset, offset + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((id) => {
+          batch.update(doc(db, COLLECTIONS.activities, id), {
+            status: 'arquivada',
+            updatedAt,
+          });
+        });
+        await batch.commit();
+      }
     },
 
     async remove(id: string) {

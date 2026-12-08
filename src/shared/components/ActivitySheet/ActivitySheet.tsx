@@ -2,6 +2,8 @@ import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useSt
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  Archive,
+  ArchiveRestore,
   ArrowUpDown,
   Calendar,
   Check,
@@ -26,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../core/auth/AuthContext';
 import {
+  canArchiveActivity,
   canCreateActivity,
   canDeleteActivity,
   canEditActivity,
@@ -72,12 +75,23 @@ function formatDateBr(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+function formatActivityUpdateError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const code = (err as { code?: string }).code || '';
+  const msg = err.message || '';
+  if (code.includes('permission-denied') || msg.toLowerCase().includes('insufficient permissions')) {
+    return 'Sem permissão no Firestore para atualizar esta tarefa. Verifique se as regras (firestore.rules) foram publicadas no Firebase Console e se a tarefa está atribuída ao seu usuário.';
+  }
+  return msg || fallback;
+}
+
 export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const userIsDirector = isDirector(user);
   const userCanCreate = canCreateActivity(user);
   const userCanReopen = canReopenActivity(user);
+  const userCanArchive = canArchiveActivity(user);
 
   const [records, setRecords] = useState<ActivityRecord[]>([]);
   const [departmentUsers, setDepartmentUsers] = useState<UserProfile[]>([]);
@@ -87,6 +101,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [updatingStatusIds, setUpdatingStatusIds] = useState<Record<string, boolean>>({});
+  const [confirmBulkArchive, setConfirmBulkArchive] = useState(false);
+  const [archivingBulk, setArchivingBulk] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -147,8 +163,27 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   }, [config.id]);
 
   useEffect(() => {
-    loadActivities();
-  }, [loadActivities]);
+    setLoading(true);
+    setLoadError('');
+    const unsubscribe = portalBackend.activities.subscribeByDepartment(
+      config.id,
+      (list) => {
+        setRecords(list);
+        setLoading(false);
+        setLoadError('');
+      },
+      (err) => {
+        console.error('Erro ao sincronizar atividades:', err);
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar os registros de atividades.'
+        );
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, [config.id]);
 
   // Carrega servidores ativos do departamento para direcionamento de tarefas pelos diretores
   useEffect(() => {
@@ -206,12 +241,24 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   }, []);
 
   // Base visível por perfil:
-  // - Diretor enxerga todas as tarefas do departamento (abertas, finalizadas com data de entrega e arquivadas)
+  // - Diretor enxerga todas as tarefas do departamento (ativas/finalizadas na visão principal, e arquivadas no filtro Arquivadas)
   // - Servidor enxerga apenas sua fila de tarefas abertas (ao finalizar/entregar, ela sai da lista)
   const scopedRecords = useMemo(() => {
     if (userIsDirector) return records;
     return records.filter((row) => isActivityAssignedToUser(user, row) && !isActivityClosed(row.status));
   }, [records, userIsDirector, user]);
+
+  const activeScopedRecords = useMemo(() => {
+    if (!userIsDirector) return scopedRecords;
+    return scopedRecords.filter((row) => row.status !== 'arquivada');
+  }, [scopedRecords, userIsDirector]);
+
+  const scopeForCurrentView = useMemo(() => {
+    if (!userIsDirector) return scopedRecords;
+    return statusFilter === 'arquivada'
+      ? scopedRecords.filter((row) => row.status === 'arquivada')
+      : activeScopedRecords;
+  }, [scopedRecords, activeScopedRecords, statusFilter, userIsDirector]);
 
   const uniqueServidores = useMemo(() => {
     const names = new Set<string>();
@@ -226,7 +273,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
     return scopedRecords
       .filter((row) => {
-        if (statusFilter !== 'all' && row.status !== statusFilter) return false;
+        if (statusFilter === 'all') {
+          if (row.status === 'arquivada') return false;
+        } else if (row.status !== statusFilter) {
+          return false;
+        }
         if (userIsDirector && onlyMine && !isActivityAssignedToUser(user, row)) {
           return false;
         }
@@ -288,12 +339,13 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   }, [filteredRecords, safePage, pageSize]);
 
   const stats = useMemo(() => {
-    const total = scopedRecords.length;
-    const pendentes = scopedRecords.filter((r) => r.status === 'pendente').length;
-    const emAndamento = scopedRecords.filter((r) => r.status === 'em_andamento').length;
-    const concluidas = scopedRecords.filter((r) => r.status === 'concluida').length;
-    return { total, pendentes, emAndamento, concluidas };
-  }, [scopedRecords]);
+    const total = activeScopedRecords.length;
+    const pendentes = activeScopedRecords.filter((r) => r.status === 'pendente').length;
+    const emAndamento = activeScopedRecords.filter((r) => r.status === 'em_andamento').length;
+    const concluidas = activeScopedRecords.filter((r) => r.status === 'concluida').length;
+    const arquivadas = scopedRecords.filter((r) => r.status === 'arquivada').length;
+    return { total, pendentes, emAndamento, concluidas, arquivadas };
+  }, [activeScopedRecords, scopedRecords]);
 
   const hasActiveFilters = Boolean(
     searchTerm || statusFilter !== 'all' || servidorFilter !== 'all' || onlyMine || dateFrom || dateTo
@@ -391,14 +443,73 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       };
       const updated = await portalBackend.activities.update(record.id, patch);
       setRecords((prev) => prev.map((r) => (r.id === record.id ? updated : r)));
+      if (nextStatus === 'arquivada') {
+        showToast('success', 'Tarefa arquivada. Acesse pelo filtro Arquivadas.');
+      }
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Erro ao atualizar status.');
+      showToast('error', formatActivityUpdateError(err, 'Erro ao atualizar status.'));
     } finally {
       setUpdatingStatusIds((prev) => {
         const next = { ...prev };
         delete next[record.id];
         return next;
       });
+    }
+  };
+
+  const handleToggleArchiveRecord = async (record: ActivityRecord) => {
+    if (!userCanArchive || updatingStatusIds[record.id]) return;
+    const nextStatus: ActivityStatus = record.status === 'arquivada' ? 'concluida' : 'arquivada';
+    setUpdatingStatusIds((prev) => ({ ...prev, [record.id]: true }));
+    try {
+      const updated = await portalBackend.activities.update(record.id, { status: nextStatus });
+      setRecords((prev) => prev.map((r) => (r.id === record.id ? updated : r)));
+      showToast(
+        'success',
+        nextStatus === 'arquivada'
+          ? 'Tarefa concluída arquivada. Acesse pelo filtro Arquivadas.'
+          : 'Tarefa restaurada para Finalizadas.'
+      );
+    } catch (err) {
+      showToast('error', formatActivityUpdateError(err, 'Erro ao arquivar tarefa.'));
+    } finally {
+      setUpdatingStatusIds((prev) => {
+        const next = { ...prev };
+        delete next[record.id];
+        return next;
+      });
+    }
+  };
+
+  const handleBulkArchiveCompleted = async () => {
+    if (!userCanArchive || archivingBulk) return;
+    const completedIds = activeScopedRecords
+      .filter((r) => r.status === 'concluida')
+      .map((r) => r.id);
+    if (completedIds.length === 0) {
+      setConfirmBulkArchive(false);
+      return;
+    }
+
+    setArchivingBulk(true);
+    try {
+      await portalBackend.activities.archiveMany(completedIds);
+      const now = new Date().toISOString();
+      const idSet = new Set(completedIds);
+      setRecords((prev) =>
+        prev.map((r) => (idSet.has(r.id) ? { ...r, status: 'arquivada', updatedAt: now } : r))
+      );
+      setConfirmBulkArchive(false);
+      showToast(
+        'success',
+        `${completedIds.length} ${
+          completedIds.length === 1 ? 'tarefa concluída arquivada' : 'tarefas concluídas arquivadas'
+        }.`
+      );
+    } catch (err) {
+      showToast('error', formatActivityUpdateError(err, 'Erro ao arquivar tarefas concluídas.'));
+    } finally {
+      setArchivingBulk(false);
     }
   };
 
@@ -482,7 +593,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           : 'Tarefa atualizada com sucesso.'
       );
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Erro ao salvar alterações.');
+      showToast('error', formatActivityUpdateError(err, 'Erro ao salvar alterações.'));
     } finally {
       setSaving(false);
     }
@@ -1147,19 +1258,73 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               {userIsDirector && (
-                <button
-                  type="button"
-                  onClick={() => setOnlyMine((prev) => !prev)}
-                  aria-pressed={onlyMine}
-                  className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                    onlyMine
-                      ? 'bg-brand-dark text-white border-brand-dark'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                  }`}
-                >
-                  <UserIcon size={13} aria-hidden="true" />
-                  <span>Minhas tarefas</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyMine((prev) => !prev)}
+                    aria-pressed={onlyMine}
+                    className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      onlyMine
+                        ? 'bg-brand-dark text-white border-brand-dark'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <UserIcon size={13} aria-hidden="true" />
+                    <span>Minhas tarefas</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStatusFilter((prev) => (prev === 'arquivada' ? 'all' : 'arquivada'))
+                    }
+                    aria-pressed={statusFilter === 'arquivada'}
+                    className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      statusFilter === 'arquivada'
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Archive size={13} aria-hidden="true" />
+                    <span>Arquivadas ({stats.arquivadas})</span>
+                  </button>
+
+                  {userCanArchive && stats.concluidas > 0 && statusFilter !== 'arquivada' && (
+                    confirmBulkArchive ? (
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1">
+                        <span className="text-[11px] font-bold text-amber-900">
+                          Arquivar {stats.concluidas}{' '}
+                          {stats.concluidas === 1 ? 'concluída' : 'concluídas'}?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={archivingBulk}
+                          onClick={handleBulkArchiveCompleted}
+                          className="min-h-[28px] px-2.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-900 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          {archivingBulk ? 'Arquivando...' : 'Confirmar'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={archivingBulk}
+                          onClick={() => setConfirmBulkArchive(false)}
+                          className="min-h-[28px] px-2 py-0.5 rounded-md bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBulkArchive(true)}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        <Archive size={13} aria-hidden="true" />
+                        <span>Arquivar concluídas ({stats.concluidas})</span>
+                      </button>
+                    )
+                  )}
+                </>
               )}
 
               {hasActiveFilters && (
@@ -1176,8 +1341,9 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
             <span className="text-xs text-slate-600 tabular-nums">
               Exibindo <strong>{filteredRecords.length}</strong> de{' '}
-              <strong>{scopedRecords.length}</strong>{' '}
-              {scopedRecords.length === 1 ? 'tarefa' : 'tarefas'}
+              <strong>{scopeForCurrentView.length}</strong>{' '}
+              {scopeForCurrentView.length === 1 ? 'tarefa' : 'tarefas'}
+              {statusFilter === 'arquivada' ? ' arquivada(s)' : ''}
             </span>
           </div>
         </div>
@@ -1212,6 +1378,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           <div className="py-16 px-6 text-center">
             {scopedRecords.length === 0 && !userIsDirector ? (
               <CheckCircle2 size={38} className="mx-auto text-emerald-600" aria-hidden="true" />
+            ) : statusFilter === 'arquivada' && stats.arquivadas === 0 ? (
+              <Archive size={36} className="mx-auto text-slate-400" aria-hidden="true" />
             ) : (
               <ClipboardList size={36} className="mx-auto text-slate-400" aria-hidden="true" />
             )}
@@ -1220,14 +1388,22 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 ? userIsDirector
                   ? 'Nenhuma tarefa registrada neste departamento'
                   : 'Tudo em dia! Você não possui tarefas abertas no momento.'
-                : 'Nenhuma tarefa corresponde aos filtros aplicados'}
+                : statusFilter === 'arquivada' && stats.arquivadas === 0
+                  ? 'Nenhuma tarefa arquivada até o momento'
+                  : userIsDirector && activeScopedRecords.length === 0 && statusFilter === 'all'
+                    ? 'Todas as tarefas foram arquivadas'
+                    : 'Nenhuma tarefa corresponde aos filtros aplicados'}
             </h3>
             <p className="mt-1 text-xs text-slate-600">
               {scopedRecords.length === 0
                 ? userCanCreate
                   ? 'Clique em "Nova Tarefa" para criar e direcionar demandas ao setor.'
                   : 'Quando a Diretoria atribuir novas tarefas para você, elas aparecerão aqui.'
-                : 'Ajuste a busca ou limpe os filtros para visualizar todas as tarefas.'}
+                : statusFilter === 'arquivada' && stats.arquivadas === 0
+                  ? 'Quando você arquivar tarefas finalizadas, elas ficarão armazenadas aqui para consulta.'
+                  : userIsDirector && activeScopedRecords.length === 0 && statusFilter === 'all'
+                    ? 'Clique em "Arquivadas" para consultar o histórico ou crie uma nova tarefa.'
+                    : 'Ajuste a busca ou limpe os filtros para visualizar todas as tarefas.'}
             </p>
           </div>
         ) : (
@@ -1360,6 +1536,27 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         </div>
                       ) : (
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          {userCanArchive &&
+                            (row.status === 'concluida' || row.status === 'arquivada') && (
+                              <button
+                                type="button"
+                                disabled={Boolean(updatingStatusIds[row.id])}
+                                onClick={() => handleToggleArchiveRecord(row)}
+                                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-60 text-xs font-semibold text-slate-700 cursor-pointer"
+                              >
+                                {row.status === 'arquivada' ? (
+                                  <>
+                                    <ArchiveRestore size={14} aria-hidden="true" />
+                                    <span>Desarquivar</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Archive size={14} aria-hidden="true" />
+                                    <span>Arquivar</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
                           {canEdit && (
                             <button
                               type="button"
@@ -1585,6 +1782,31 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1">
+                            {userCanArchive &&
+                              (row.status === 'concluida' || row.status === 'arquivada') && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(updatingStatusIds[row.id])}
+                                  onClick={() => handleToggleArchiveRecord(row)}
+                                  aria-label={
+                                    row.status === 'arquivada'
+                                      ? `Desarquivar tarefa ${row.atividade}`
+                                      : `Arquivar tarefa ${row.atividade}`
+                                  }
+                                  title={
+                                    row.status === 'arquivada'
+                                      ? 'Restaurar para Finalizadas'
+                                      : 'Arquivar tarefa concluída'
+                                  }
+                                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
+                                >
+                                  {row.status === 'arquivada' ? (
+                                    <ArchiveRestore size={15} aria-hidden="true" />
+                                  ) : (
+                                    <Archive size={15} aria-hidden="true" />
+                                  )}
+                                </button>
+                              )}
                             {canEdit ? (
                               <button
                                 type="button"
@@ -2076,6 +2298,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         <ImportActivitiesModal
           config={config}
           currentUser={{ uid: user.uid, nome: user.nome }}
+          departmentUsers={departmentUsers}
           onClose={() => setShowImportModal(false)}
           onImportConfirm={handleBulkImport}
         />

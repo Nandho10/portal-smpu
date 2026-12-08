@@ -77,8 +77,27 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
   }, [config.id]);
 
   useEffect(() => {
-    loadIndicators();
-  }, [loadIndicators]);
+    setLoading(true);
+    setLoadError('');
+    const unsubscribe = portalBackend.activities.subscribeByDepartment(
+      config.id,
+      (list) => {
+        setRecords(list);
+        setLoading(false);
+        setLoadError('');
+      },
+      (err) => {
+        console.error('Erro ao carregar indicadores:', err);
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar os indicadores do departamento.'
+        );
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, [config.id]);
 
   const filtered = useMemo(() => {
     const cutoff = getCutoffDate(period);
@@ -106,7 +125,9 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
       const srv = r.funcionarioNome || 'Não informado';
       if (!byServidor[srv]) byServidor[srv] = { total: 0, concluidas: 0 };
       byServidor[srv].total += 1;
-      if (r.status === 'concluida') byServidor[srv].concluidas += 1;
+      if (r.status === 'concluida' || r.status === 'arquivada') {
+        byServidor[srv].concluidas += 1;
+      }
 
       const atv = r.atividade || 'Sem classificação';
       byAtividade[atv] = (byAtividade[atv] || 0) + 1;
@@ -118,7 +139,8 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
       byMonth[ym] = (byMonth[ym] || 0) + 1;
     });
 
-    const completionRate = total > 0 ? Math.round((byStatus.concluida / total) * 100) : 0;
+    const totalConcluidas = byStatus.concluida + byStatus.arquivada;
+    const completionRate = total > 0 ? Math.round((totalConcluidas / total) * 100) : 0;
 
     const topServidores = Object.entries(byServidor)
       .sort((a, b) => b[1].total - a[1].total)

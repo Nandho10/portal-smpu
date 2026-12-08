@@ -111,7 +111,8 @@ export async function parseActivitiesFile(
   file: File,
   departmentId: DepartmentId,
   fallbackUser: { uid: string; nome: string },
-  extraColumns: ExtraColumnDefinition[] = []
+  extraColumns: ExtraColumnDefinition[] = [],
+  departmentUsers: Array<{ uid: string; nome: string }> = []
 ): Promise<ParsedImportResult> {
   if (file.size > MAX_IMPORT_FILE_BYTES) {
     throw new Error('O arquivo excede o limite de 15 MB. Divida a planilha em partes menores.');
@@ -205,6 +206,10 @@ export async function parseActivitiesFile(
     }
 
     const funcionarioNome = String(extracted.funcionarioNome ?? '').trim() || fallbackUser.nome;
+    const normNome = funcionarioNome.toLowerCase();
+    const matchedUser =
+      departmentUsers.find((u) => u.nome.trim().toLowerCase() === normNome) ||
+      (normNome === fallbackUser.nome.trim().toLowerCase() ? fallbackUser : undefined);
 
     if (rows.length >= MAX_IMPORT_ROWS) {
       throw new Error(
@@ -231,8 +236,8 @@ export async function parseActivitiesFile(
       origem: String(extracted.origem ?? '').trim(),
       numero,
       inscricao,
-      funcionarioId: funcionarioNome === fallbackUser.nome ? fallbackUser.uid : '',
-      funcionarioNome,
+      funcionarioId: matchedUser ? matchedUser.uid : '',
+      funcionarioNome: matchedUser ? matchedUser.nome : funcionarioNome,
       status: parsedStatus,
       descricao,
       observacoes: String(extracted.observacoes ?? '').trim(),

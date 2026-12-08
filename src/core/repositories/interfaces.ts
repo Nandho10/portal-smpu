@@ -30,10 +30,16 @@ export interface UserRepository {
 
 export interface ActivityRepository {
   listByDepartment(departmentId: DepartmentId): Promise<ActivityRecord[]>;
+  subscribeByDepartment(
+    departmentId: DepartmentId,
+    onData: (records: ActivityRecord[]) => void,
+    onError?: (error: Error) => void
+  ): () => void;
   countByDepartment(departmentId: DepartmentId): Promise<number>;
   create(input: ActivityInput, actorUid: string): Promise<ActivityRecord>;
   createBatch(inputs: ActivityInput[], actorUid: string): Promise<ActivityRecord[]>;
   update(id: string, patch: Partial<ActivityInput>): Promise<ActivityRecord>;
+  archiveMany(ids: string[]): Promise<void>;
   remove(id: string): Promise<void>;
 }
 
