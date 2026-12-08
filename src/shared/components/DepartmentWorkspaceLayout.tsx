@@ -115,7 +115,7 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
               }`}
             >
               <ClipboardList size={15} aria-hidden="true" />
-              <span>Registro de Atividades</span>
+              <span>Tarefas</span>
             </Link>
 
             {showIndicators && (

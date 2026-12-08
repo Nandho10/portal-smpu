@@ -85,8 +85,11 @@ function parseDateToIso(value: unknown): string {
 function mapColumnKey(header: string): string | null {
   const h = normalizeHeader(header);
   if (!h) return null;
+  if (h.includes('ENTREGA')) return 'dataEntrega';
   if (h === 'DATA' || h.startsWith('DATA ')) return 'data';
-  if (h.includes('ATIVIDADE') || h.includes('DEMANDA') || h === 'TIPO') return 'atividade';
+  if (h.includes('ATIVIDADE') || h.includes('TAREFA') || h.includes('DEMANDA') || h === 'TIPO') {
+    return 'atividade';
+  }
   if (h.includes('ORIGEM')) return 'origem';
   if (h.includes('NUMERO') || h.includes('PROTOCOLO') || h.includes('PROCESSO')) return 'numero';
   if (h.includes('INSCRICAO') || h.includes('CADASTRO')) return 'inscricao';
@@ -209,16 +212,28 @@ export async function parseActivitiesFile(
       );
     }
 
+    const parsedStatus: ActivityStatus = extracted.status
+      ? parseStatus(String(extracted.status))
+      : 'concluida';
+    const rawDelivery = extracted.dataEntrega;
+    const dataEntrega =
+      rawDelivery !== null && rawDelivery !== undefined && String(rawDelivery).trim() !== ''
+        ? parseDateToIso(rawDelivery)
+        : parsedStatus === 'concluida'
+          ? parseDateToIso(extracted.data)
+          : '';
+
     rows.push({
       departmentId,
       data: parseDateToIso(extracted.data),
+      ...(dataEntrega ? { dataEntrega } : {}),
       atividade,
       origem: String(extracted.origem ?? '').trim(),
       numero,
       inscricao,
       funcionarioId: funcionarioNome === fallbackUser.nome ? fallbackUser.uid : '',
       funcionarioNome,
-      status: extracted.status ? parseStatus(String(extracted.status)) : 'concluida',
+      status: parsedStatus,
       descricao,
       observacoes: String(extracted.observacoes ?? '').trim(),
       customFields,

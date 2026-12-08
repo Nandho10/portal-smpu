@@ -31,11 +31,12 @@ function buildExportRows(
   return records.map((row) => {
     const base: Record<string, string> = {
       DATA: formatDateBr(row.data),
-      ATIVIDADE: sanitizeSpreadsheetCell(row.atividade),
+      'DATA ENTREGA': formatDateBr(row.dataEntrega || ''),
+      TAREFA: sanitizeSpreadsheetCell(row.atividade),
       ORIGEM: sanitizeSpreadsheetCell(row.origem),
       NÚMERO: sanitizeSpreadsheetCell(row.numero),
       INSCRIÇÃO: sanitizeSpreadsheetCell(row.inscricao),
-      FUNCIONÁRIO: sanitizeSpreadsheetCell(row.funcionarioNome),
+      SERVIDOR: sanitizeSpreadsheetCell(row.funcionarioNome),
       STATUS: ACTIVITY_STATUS_META[row.status]?.label || row.status,
       DESCRIÇÃO: sanitizeSpreadsheetCell(row.descricao),
       OBSERVAÇÕES: sanitizeSpreadsheetCell(row.observacoes),
@@ -68,11 +69,12 @@ export function exportActivitiesToCsv(
       ? Object.keys(rows[0])
       : [
           'DATA',
-          'ATIVIDADE',
+          'DATA ENTREGA',
+          'TAREFA',
           'ORIGEM',
           'NÚMERO',
           'INSCRIÇÃO',
-          'FUNCIONÁRIO',
+          'SERVIDOR',
           'STATUS',
           'DESCRIÇÃO',
           'OBSERVAÇÕES',
@@ -109,11 +111,12 @@ export async function exportActivitiesToXlsx(
   const sheet = XLSX.utils.json_to_sheet(rows);
   sheet['!cols'] = [
     { wch: 13 }, // DATA
-    { wch: 32 }, // ATIVIDADE
+    { wch: 15 }, // DATA ENTREGA
+    { wch: 32 }, // TAREFA
     { wch: 22 }, // ORIGEM
     { wch: 20 }, // NÚMERO
     { wch: 20 }, // INSCRIÇÃO
-    { wch: 24 }, // FUNCIONÁRIO
+    { wch: 24 }, // SERVIDOR
     { wch: 16 }, // STATUS
     { wch: 42 }, // DESCRIÇÃO
     { wch: 34 }, // OBSERVAÇÕES

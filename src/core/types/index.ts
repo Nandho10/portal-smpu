@@ -83,7 +83,9 @@ export interface ExtraColumnDefinition {
 export interface ActivityRecord {
   id: string;
   departmentId: DepartmentId;
-  data: string; // YYYY-MM-DD
+  data: string; // YYYY-MM-DD (data de abertura/criação da tarefa)
+  dataEntrega?: string; // YYYY-MM-DD (data em que a tarefa foi finalizada/entregue)
+  entreguePor?: string; // UID do servidor que finalizou a tarefa
   atividade: string;
   origem: string;
   numero: string;
@@ -157,7 +159,7 @@ export const ACTIVITY_STATUS_META: Record<
     dotClass: 'bg-status-info-dot',
   },
   concluida: {
-    label: 'Concluída',
+    label: 'Finalizada',
     bgClass: 'bg-status-success-bg border-status-success-border',
     textClass: 'text-status-success',
     dotClass: 'bg-status-success-dot',

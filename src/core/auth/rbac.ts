@@ -24,8 +24,34 @@ export function canCloseActivity(user: UserProfile | null): boolean {
   return isDirector(user);
 }
 
+export function canReopenActivity(user: UserProfile | null): boolean {
+  return isDirector(user);
+}
+
+export function isActivityAssignedToUser(
+  user: UserProfile | null,
+  activity: Pick<ActivityRecord, 'funcionarioId' | 'funcionarioNome'>
+): boolean {
+  if (!user) return false;
+  if (activity.funcionarioId) {
+    return activity.funcionarioId === user.uid;
+  }
+  return (
+    Boolean(activity.funcionarioNome) &&
+    activity.funcionarioNome.trim().toLowerCase() === user.nome.trim().toLowerCase()
+  );
+}
+
 export function isActivityClosed(status: ActivityRecord['status']): boolean {
   return status === 'concluida' || status === 'arquivada';
+}
+
+export function canDeliverActivity(user: UserProfile | null, activity: ActivityRecord): boolean {
+  if (!user || !user.active) return false;
+  if (isActivityClosed(activity.status)) return false;
+  if (!canAccessDepartment(user, activity.departmentId)) return false;
+  if (isDirector(user)) return true;
+  return isActivityAssignedToUser(user, activity);
 }
 
 export function getAccessibleDepartments(user: UserProfile | null): DepartmentId[] {
@@ -58,5 +84,5 @@ export function canEditActivity(user: UserProfile | null, activity: ActivityReco
   if (!user || !user.active) return false;
   if (!canAccessDepartment(user, activity.departmentId)) return false;
   if (isDirector(user)) return true;
-  return !isActivityClosed(activity.status);
+  return !isActivityClosed(activity.status) && isActivityAssignedToUser(user, activity);
 }

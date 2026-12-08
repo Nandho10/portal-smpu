@@ -26,10 +26,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../core/auth/AuthContext';
 import {
-  canCloseActivity,
   canCreateActivity,
   canDeleteActivity,
+  canDeliverActivity,
   canEditActivity,
+  canReopenActivity,
+  isActivityAssignedToUser,
   isActivityClosed,
   isDirector,
 } from '../../../core/auth/rbac';
@@ -50,7 +52,15 @@ interface ActivitySheetProps {
   config: DepartmentModuleConfig;
 }
 
-type SortField = 'data' | 'atividade' | 'origem' | 'numero' | 'inscricao' | 'funcionarioNome' | 'status';
+type SortField =
+  | 'data'
+  | 'dataEntrega'
+  | 'atividade'
+  | 'origem'
+  | 'numero'
+  | 'inscricao'
+  | 'funcionarioNome'
+  | 'status';
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -68,7 +78,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const [searchParams] = useSearchParams();
   const userIsDirector = isDirector(user);
   const userCanCreate = canCreateActivity(user);
-  const userCanClose = canCloseActivity(user);
+  const userCanReopen = canReopenActivity(user);
 
   const [records, setRecords] = useState<ActivityRecord[]>([]);
   const [departmentUsers, setDepartmentUsers] = useState<UserProfile[]>([]);
@@ -113,7 +123,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     customFields: {},
   }));
 
-  // Modal de edição detalhada e importação
+  // Modal de entrega (finalização), edição detalhada e importação
+  const [deliverTarget, setDeliverTarget] = useState<ActivityRecord | null>(null);
+  const [deliverDate, setDeliverDate] = useState(todayIso);
+  const [deliverNotes, setDeliverNotes] = useState('');
+  const [delivering, setDelivering] = useState(false);
   const [editingRecord, setEditingRecord] = useState<ActivityRecord | null>(null);
   const [editDraft, setEditDraft] = useState<ActivityInput | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -196,30 +210,41 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }, 4000);
   }, []);
 
+  // Base visível por perfil:
+  // - Diretor enxerga todas as tarefas do departamento (abertas, finalizadas com data de entrega e arquivadas)
+  // - Servidor enxerga apenas sua fila de tarefas abertas (ao finalizar/entregar, ela sai da lista)
+  const scopedRecords = useMemo(() => {
+    if (userIsDirector) return records;
+    return records.filter((row) => isActivityAssignedToUser(user, row) && !isActivityClosed(row.status));
+  }, [records, userIsDirector, user]);
+
   const uniqueServidores = useMemo(() => {
     const names = new Set<string>();
-    records.forEach((r) => {
+    scopedRecords.forEach((r) => {
       if (r.funcionarioNome) names.add(r.funcionarioNome);
     });
     return Array.from(names).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [records]);
+  }, [scopedRecords]);
 
   const filteredRecords = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
 
-    return records
+    return scopedRecords
       .filter((row) => {
         if (statusFilter !== 'all' && row.status !== statusFilter) return false;
-        if (onlyMine && user && row.funcionarioId !== user.uid && row.funcionarioNome !== user.nome) {
+        if (userIsDirector && onlyMine && !isActivityAssignedToUser(user, row)) {
           return false;
         }
-        if (servidorFilter !== 'all' && row.funcionarioNome !== servidorFilter) return false;
+        if (userIsDirector && servidorFilter !== 'all' && row.funcionarioNome !== servidorFilter) {
+          return false;
+        }
         if (dateFrom && row.data < dateFrom) return false;
         if (dateTo && row.data > dateTo) return false;
 
         if (q) {
           const haystack = [
             row.data,
+            row.dataEntrega || '',
             row.atividade,
             row.origem,
             row.numero,
@@ -241,7 +266,19 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         const cmp = valA.localeCompare(valB, 'pt-BR', { numeric: true });
         return sortDir === 'asc' ? cmp : -cmp;
       });
-  }, [records, deferredSearch, statusFilter, servidorFilter, onlyMine, user, dateFrom, dateTo, sortField, sortDir]);
+  }, [
+    scopedRecords,
+    deferredSearch,
+    statusFilter,
+    servidorFilter,
+    onlyMine,
+    userIsDirector,
+    user,
+    dateFrom,
+    dateTo,
+    sortField,
+    sortDir,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -256,12 +293,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   }, [filteredRecords, safePage, pageSize]);
 
   const stats = useMemo(() => {
-    const total = filteredRecords.length;
-    const pendentes = filteredRecords.filter((r) => r.status === 'pendente').length;
-    const emAndamento = filteredRecords.filter((r) => r.status === 'em_andamento').length;
-    const concluidas = filteredRecords.filter((r) => r.status === 'concluida').length;
+    const total = scopedRecords.length;
+    const pendentes = scopedRecords.filter((r) => r.status === 'pendente').length;
+    const emAndamento = scopedRecords.filter((r) => r.status === 'em_andamento').length;
+    const concluidas = scopedRecords.filter((r) => r.status === 'concluida').length;
     return { total, pendentes, emAndamento, concluidas };
-  }, [filteredRecords]);
+  }, [scopedRecords]);
 
   const hasActiveFilters = Boolean(
     searchTerm || statusFilter !== 'all' || servidorFilter !== 'all' || onlyMine || dateFrom || dateTo
@@ -292,6 +329,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     setSaving(true);
     try {
       const assignedUser = departmentUsers.find((u) => u.uid === quickForm.funcionarioId);
+      const isFinalized = quickForm.status === 'concluida';
       const created = await portalBackend.activities.create(
         {
           ...quickForm,
@@ -304,6 +342,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           funcionarioNome: assignedUser
             ? assignedUser.nome
             : quickForm.funcionarioNome.trim() || user.nome,
+          dataEntrega: isFinalized ? quickForm.dataEntrega || quickForm.data || todayIso() : '',
+          entreguePor: isFinalized ? user.uid : '',
           descricao: quickForm.descricao.trim(),
           observacoes: quickForm.observacoes.trim(),
         },
@@ -320,6 +360,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         funcionarioId: user.uid,
         funcionarioNome: user.nome,
         status: 'pendente',
+        dataEntrega: '',
         descricao: '',
         observacoes: '',
         customFields: {},
@@ -333,15 +374,65 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }
   };
 
-  const handleInlineStatusChange = async (record: ActivityRecord, nextStatus: ActivityStatus) => {
-    if (record.status === nextStatus || updatingStatusIds[record.id]) return;
-    if (!userCanClose && (isActivityClosed(record.status) || isActivityClosed(nextStatus))) {
-      showToast('error', 'Somente diretores podem encerrar ou reabrir tarefas.');
+  const openDeliverModal = (record: ActivityRecord) => {
+    if (!canDeliverActivity(user, record)) {
+      showToast('error', 'Você não tem permissão para finalizar esta tarefa.');
       return;
     }
+    setDeliverTarget(record);
+    setDeliverDate(todayIso());
+    setDeliverNotes(record.observacoes || '');
+  };
+
+  const handleConfirmDeliver = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deliverTarget || !user || !deliverDate || delivering) return;
+
+    setDelivering(true);
+    try {
+      const updated = await portalBackend.activities.update(deliverTarget.id, {
+        status: 'concluida',
+        dataEntrega: deliverDate,
+        entreguePor: user.uid,
+        observacoes: deliverNotes.trim(),
+      });
+      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      const deliveredDateLabel = formatDateBr(deliverDate);
+      setDeliverTarget(null);
+      showToast(
+        'success',
+        userIsDirector
+          ? `Tarefa marcada como finalizada com entrega em ${deliveredDateLabel}.`
+          : `Tarefa entregue e finalizada em ${deliveredDateLabel}. Ela saiu da sua lista de tarefas.`
+      );
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Erro ao entregar tarefa.');
+    } finally {
+      setDelivering(false);
+    }
+  };
+
+  const handleInlineStatusChange = async (record: ActivityRecord, nextStatus: ActivityStatus) => {
+    if (record.status === nextStatus || updatingStatusIds[record.id]) return;
+
+    // Ao selecionar "Finalizada" no dropdown, abre o modal para registrar a Data de Entrega
+    if (nextStatus === 'concluida') {
+      openDeliverModal(record);
+      return;
+    }
+
+    if (!userCanReopen && (isActivityClosed(record.status) || nextStatus === 'arquivada')) {
+      showToast('error', 'Somente diretores podem reabrir ou arquivar tarefas.');
+      return;
+    }
+
     setUpdatingStatusIds((prev) => ({ ...prev, [record.id]: true }));
     try {
-      const updated = await portalBackend.activities.update(record.id, { status: nextStatus });
+      const patch: Partial<ActivityInput> = {
+        status: nextStatus,
+        ...(nextStatus === 'pendente' || nextStatus === 'em_andamento' ? { dataEntrega: '' } : {}),
+      };
+      const updated = await portalBackend.activities.update(record.id, patch);
       setRecords((prev) => prev.map((r) => (r.id === record.id ? updated : r)));
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao atualizar status.');
@@ -356,13 +447,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const openEditModal = (record: ActivityRecord) => {
     if (!canEditActivity(user, record)) {
-      showToast('error', 'Esta tarefa já foi encerrada. Somente diretores podem alterá-la.');
+      showToast('error', 'Esta tarefa já foi finalizada. Somente diretores podem alterá-la.');
       return;
     }
     setEditingRecord(record);
     setEditDraft({
       departmentId: record.departmentId,
       data: record.data,
+      dataEntrega: record.dataEntrega || '',
+      entreguePor: record.entreguePor || '',
       atividade: record.atividade,
       origem: record.origem,
       numero: record.numero,
@@ -378,15 +471,21 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRecord || !editDraft || !editDraft.atividade.trim()) return;
-    if (!userCanClose && (isActivityClosed(editingRecord.status) || isActivityClosed(editDraft.status))) {
-      showToast('error', 'Somente diretores podem encerrar ou reabrir tarefas.');
+    if (!editingRecord || !editDraft || !editDraft.atividade.trim() || !user) return;
+    if (!userCanReopen && (isActivityClosed(editingRecord.status) || editDraft.status === 'arquivada')) {
+      showToast('error', 'Somente diretores podem reabrir ou arquivar tarefas.');
+      return;
+    }
+    if (editDraft.status === 'concluida' && !editDraft.dataEntrega) {
+      showToast('error', 'Informe a data de entrega para finalizar a tarefa.');
       return;
     }
 
     setSaving(true);
     try {
       const assignedUser = departmentUsers.find((u) => u.uid === editDraft.funcionarioId);
+      const isFinalizing = editDraft.status === 'concluida';
+      const normalizedDeliveryDate = isFinalizing ? editDraft.dataEntrega || todayIso() : '';
       const patch: Partial<ActivityInput> = userIsDirector
         ? {
             ...editDraft,
@@ -396,13 +495,16 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             inscricao: editDraft.inscricao.trim(),
             funcionarioId: assignedUser ? assignedUser.uid : editDraft.funcionarioId,
             funcionarioNome: assignedUser ? assignedUser.nome : editDraft.funcionarioNome.trim(),
+            dataEntrega: normalizedDeliveryDate,
+            ...(isFinalizing ? { entreguePor: editDraft.entreguePor || user.uid } : {}),
             descricao: editDraft.descricao.trim(),
             observacoes: editDraft.observacoes.trim(),
           }
         : {
-            // Servidores podem atualizar status (exceto encerrar), datas, dados e anotações — sem alterar atribuição
+            // Servidores atualizam progresso, dados e podem entregar (finalizar) com data de entrega
             data: editDraft.data,
             status: editDraft.status,
+            ...(isFinalizing ? { dataEntrega: normalizedDeliveryDate, entreguePor: user.uid } : {}),
             numero: editDraft.numero.trim(),
             inscricao: editDraft.inscricao.trim(),
             descricao: editDraft.descricao.trim(),
@@ -414,7 +516,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setEditingRecord(null);
       setEditDraft(null);
-      showToast('success', 'Registro atualizado com sucesso.');
+      showToast(
+        'success',
+        isFinalizing && !userIsDirector
+          ? `Tarefa entregue e finalizada em ${formatDateBr(normalizedDeliveryDate)}. Ela saiu da sua lista.`
+          : 'Tarefa atualizada com sucesso.'
+      );
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao salvar alterações.');
     } finally {
@@ -516,7 +623,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       )}
 
       {/* Faixa de Resumo Interativa (filtra rapidamente por status) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3" role="group" aria-label="Resumo e filtro rápido por status">
+      <div
+        className={`grid grid-cols-2 ${userIsDirector ? 'lg:grid-cols-4' : 'sm:grid-cols-3'} gap-2.5 sm:gap-3`}
+        role="group"
+        aria-label="Resumo e filtro rápido por status"
+      >
         <button
           type="button"
           onClick={() => setStatusFilter('all')}
@@ -531,31 +642,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             <span className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
               <ClipboardList size={16} aria-hidden="true" />
             </span>
-            <span className="text-xs font-bold text-slate-700 truncate">Total Exibido</span>
+            <span className="text-xs font-bold text-slate-700 truncate">
+              {userIsDirector ? 'Total de Tarefas' : 'Tarefas Abertas'}
+            </span>
           </div>
           <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
             {stats.total}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setStatusFilter((prev) => (prev === 'em_andamento' ? 'all' : 'em_andamento'))}
-          aria-pressed={statusFilter === 'em_andamento'}
-          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-            statusFilter === 'em_andamento'
-              ? 'bg-sky-50 border-brand-primary/50 shadow-2xs'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
-              <Clock size={16} aria-hidden="true" />
-            </span>
-            <span className="text-xs font-bold text-slate-700 truncate">Em Andamento</span>
-          </div>
-          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
-            {stats.emAndamento}
           </span>
         </button>
 
@@ -582,38 +674,63 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
         <button
           type="button"
-          onClick={() => setStatusFilter((prev) => (prev === 'concluida' ? 'all' : 'concluida'))}
-          aria-pressed={statusFilter === 'concluida'}
+          onClick={() => setStatusFilter((prev) => (prev === 'em_andamento' ? 'all' : 'em_andamento'))}
+          aria-pressed={statusFilter === 'em_andamento'}
           className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-            statusFilter === 'concluida'
-              ? 'bg-emerald-50 border-emerald-400 shadow-2xs'
+            statusFilter === 'em_andamento'
+              ? 'bg-sky-50 border-brand-primary/50 shadow-2xs'
               : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-              <CheckCircle2 size={16} aria-hidden="true" />
+            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
+              <Clock size={16} aria-hidden="true" />
             </span>
-            <span className="text-xs font-bold text-slate-700 truncate">Concluídas</span>
+            <span className="text-xs font-bold text-slate-700 truncate">Em Andamento</span>
           </div>
           <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
-            {stats.concluidas}
+            {stats.emAndamento}
           </span>
         </button>
+
+        {userIsDirector && (
+          <button
+            type="button"
+            onClick={() => setStatusFilter((prev) => (prev === 'concluida' ? 'all' : 'concluida'))}
+            aria-pressed={statusFilter === 'concluida'}
+            className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+              statusFilter === 'concluida'
+                ? 'bg-emerald-50 border-emerald-400 shadow-2xs'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <CheckCircle2 size={16} aria-hidden="true" />
+              </span>
+              <span className="text-xs font-bold text-slate-700 truncate">Finalizadas</span>
+            </div>
+            <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+              {stats.concluidas}
+            </span>
+          </button>
+        )}
       </div>
 
-      {/* Painel da Planilha */}
+      {/* Painel do Gerenciador de Tarefas */}
       <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         {/* Toolbar Superior: Ações + Exportação */}
         <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              Planilha de Controle de Atividades — {config.sigla}
+              {userIsDirector
+                ? `Gerenciador de Tarefas — ${config.sigla}`
+                : `Minhas Tarefas — ${config.sigla}`}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
               {userIsDirector
-                ? 'Crie, direcione para os servidores e encerre tarefas do setor com exportação para Excel ou CSV.'
-                : 'Atualize o status, datas e observações das tarefas abertas. Criação e encerramento são exclusivos da Diretoria.'}
+                ? 'Cadastre e direcione tarefas aos servidores, acompanhe entregas finalizadas com data e exporte relatórios.'
+                : 'Tarefas atribuídas a você pela Diretoria. Ao entregar como finalizada com data de entrega, a tarefa sai da sua lista.'}
             </p>
           </div>
 
@@ -674,7 +791,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-dark">
-                Novo Registro de Atividade ({config.sigla})
+                Nova Tarefa ({config.sigla})
               </h3>
               <span className="text-[11px] text-slate-600">
                 Campos marcados com * são obrigatórios
@@ -728,17 +845,42 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 <select
                   id="qa-status"
                   value={quickForm.status}
-                  onChange={(e) =>
-                    setQuickForm((p) => ({ ...p, status: e.target.value as ActivityStatus }))
-                  }
+                  onChange={(e) => {
+                    const nextStatus = e.target.value as ActivityStatus;
+                    setQuickForm((p) => ({
+                      ...p,
+                      status: nextStatus,
+                      dataEntrega:
+                        nextStatus === 'concluida' ? p.dataEntrega || todayIso() : '',
+                    }));
+                  }}
                   className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
                 >
                   <option value="pendente">Pendente</option>
                   <option value="em_andamento">Em andamento</option>
-                  <option value="concluida">Concluída</option>
+                  <option value="concluida">Finalizada</option>
                   <option value="arquivada">Arquivada</option>
                 </select>
               </div>
+
+              {quickForm.status === 'concluida' && (
+                <div>
+                  <label
+                    htmlFor="qa-data-entrega"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-emerald-700 mb-1"
+                  >
+                    Data de Entrega *
+                  </label>
+                  <input
+                    id="qa-data-entrega"
+                    type="date"
+                    required
+                    value={quickForm.dataEntrega || todayIso()}
+                    onChange={(e) => setQuickForm((p) => ({ ...p, dataEntrega: e.target.value }))}
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-xs font-mono font-semibold text-slate-900"
+                  />
+                </div>
+              )}
 
               <div>
                 <label
@@ -930,7 +1072,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 className="inline-flex items-center gap-1.5 min-h-[38px] px-5 py-2 rounded-lg bg-brand-primary hover:bg-brand-dark disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
               >
                 {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                <span>Salvar na Planilha</span>
+                <span>Criar e Direcionar Tarefa</span>
               </button>
             </div>
           </form>
@@ -963,7 +1105,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </div>
 
             {/* Filtro Status */}
-            <div className="lg:col-span-2">
+            <div className={userIsDirector ? 'lg:col-span-2' : 'lg:col-span-3'}>
               <label htmlFor="sheet-status" className="sr-only">
                 Filtrar por status
               </label>
@@ -973,33 +1115,35 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) => setStatusFilter(e.target.value as ActivityStatus | 'all')}
                 className="w-full min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
               >
-                <option value="all">Todos os status</option>
+                <option value="all">{userIsDirector ? 'Todos os status' : 'Todas em aberto'}</option>
                 <option value="pendente">Pendente</option>
                 <option value="em_andamento">Em andamento</option>
-                <option value="concluida">Concluída</option>
-                <option value="arquivada">Arquivada</option>
+                {userIsDirector && <option value="concluida">Finalizada</option>}
+                {userIsDirector && <option value="arquivada">Arquivada</option>}
               </select>
             </div>
 
-            {/* Filtro Servidor */}
-            <div className="lg:col-span-2">
-              <label htmlFor="sheet-servidor" className="sr-only">
-                Filtrar por funcionário
-              </label>
-              <select
-                id="sheet-servidor"
-                value={servidorFilter}
-                onChange={(e) => setServidorFilter(e.target.value)}
-                className="w-full min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
-              >
-                <option value="all">Todos os servidores</option>
-                {uniqueServidores.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Filtro Servidor (exclusivo Diretor) */}
+            {userIsDirector && (
+              <div className="lg:col-span-2">
+                <label htmlFor="sheet-servidor" className="sr-only">
+                  Filtrar por servidor
+                </label>
+                <select
+                  id="sheet-servidor"
+                  value={servidorFilter}
+                  onChange={(e) => setServidorFilter(e.target.value)}
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">Todos os servidores</option>
+                  {uniqueServidores.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Período De / Até */}
             <div className="lg:col-span-2 relative">
@@ -1043,19 +1187,21 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setOnlyMine((prev) => !prev)}
-                aria-pressed={onlyMine}
-                className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                  onlyMine
-                    ? 'bg-brand-dark text-white border-brand-dark'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                }`}
-              >
-                <UserIcon size={13} aria-hidden="true" />
-                <span>Minhas atividades</span>
-              </button>
+              {userIsDirector && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyMine((prev) => !prev)}
+                  aria-pressed={onlyMine}
+                  className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                    onlyMine
+                      ? 'bg-brand-dark text-white border-brand-dark'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <UserIcon size={13} aria-hidden="true" />
+                  <span>Minhas tarefas</span>
+                </button>
+              )}
 
               {hasActiveFilters && (
                 <button
@@ -1071,7 +1217,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
             <span className="text-xs text-slate-600 tabular-nums">
               Exibindo <strong>{filteredRecords.length}</strong> de{' '}
-              <strong>{records.length}</strong> registros
+              <strong>{scopedRecords.length}</strong>{' '}
+              {scopedRecords.length === 1 ? 'tarefa' : 'tarefas'}
             </span>
           </div>
         </div>
@@ -1104,29 +1251,36 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           </div>
         ) : filteredRecords.length === 0 ? (
           <div className="py-16 px-6 text-center">
-            <ClipboardList size={36} className="mx-auto text-slate-400" aria-hidden="true" />
+            {scopedRecords.length === 0 && !userIsDirector ? (
+              <CheckCircle2 size={38} className="mx-auto text-emerald-600" aria-hidden="true" />
+            ) : (
+              <ClipboardList size={36} className="mx-auto text-slate-400" aria-hidden="true" />
+            )}
             <h3 className="mt-3 text-sm font-bold text-slate-800">
-              {records.length === 0
-                ? 'Nenhuma atividade registrada neste departamento'
-                : 'Nenhum registro corresponde aos filtros aplicados'}
+              {scopedRecords.length === 0
+                ? userIsDirector
+                  ? 'Nenhuma tarefa registrada neste departamento'
+                  : 'Tudo em dia! Você não possui tarefas abertas no momento.'
+                : 'Nenhuma tarefa corresponde aos filtros aplicados'}
             </h3>
             <p className="mt-1 text-xs text-slate-600">
-              {records.length === 0
+              {scopedRecords.length === 0
                 ? userCanCreate
-                  ? 'Clique em "Nova Tarefa" para criar e direcionar atividades ao setor.'
-                  : 'Quando a Diretoria atribuir tarefas ao setor, elas aparecerão aqui.'
-                : 'Ajuste a busca ou limpe os filtros para visualizar todos os registros.'}
+                  ? 'Clique em "Nova Tarefa" para criar e direcionar demandas ao setor.'
+                  : 'Quando a Diretoria atribuir novas tarefas para você, elas aparecerão aqui.'
+                : 'Ajuste a busca ou limpe os filtros para visualizar todas as tarefas.'}
             </p>
           </div>
         ) : (
           <div>
             {/* Visualização em Cartões Empilhados para Mobile (< md) */}
-            <ul className="md:hidden divide-y divide-slate-200" aria-label="Lista de atividades">
+            <ul className="md:hidden divide-y divide-slate-200" aria-label="Lista de tarefas">
               {paginatedRecords.map((row) => {
                 const statusMeta = ACTIVITY_STATUS_META[row.status];
                 const canDelete = canDeleteActivity(user, row);
                 const canEdit = canEditActivity(user, row);
-                const rowLocked = !userCanClose && isActivityClosed(row.status);
+                const canDeliver = canDeliverActivity(user, row);
+                const rowLocked = !userCanReopen && isActivityClosed(row.status);
 
                 return (
                   <li key={row.id} className="p-4 space-y-3 bg-white">
@@ -1137,9 +1291,16 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         </p>
                         <p className="text-xs text-slate-600 mt-0.5 break-words">{row.funcionarioNome}</p>
                       </div>
-                      <span className="font-mono text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md shrink-0 tabular-nums">
-                        {formatDateBr(row.data)}
-                      </span>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="font-mono text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md tabular-nums">
+                          {formatDateBr(row.data)}
+                        </span>
+                        {row.dataEntrega && (
+                          <span className="font-mono text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md tabular-nums">
+                            Entregue: {formatDateBr(row.dataEntrega)}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {(row.origem || row.numero || row.inscricao) && (
@@ -1197,7 +1358,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
                       {rowLocked ? (
                         <span
-                          title="Tarefa encerrada — somente diretores podem alterar"
+                          title="Tarefa finalizada — somente diretores podem alterar"
                           className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-full border text-xs font-bold ${statusMeta.bgClass} ${statusMeta.textClass}`}
                         >
                           <Lock size={12} aria-hidden="true" />
@@ -1205,7 +1366,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         </span>
                       ) : (
                         <select
-                          aria-label={`Alterar status da atividade ${row.atividade}`}
+                          aria-label={`Alterar status da tarefa ${row.atividade}`}
                           disabled={Boolean(updatingStatusIds[row.id])}
                           value={row.status}
                           onChange={(e) =>
@@ -1215,8 +1376,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         >
                           <option value="pendente">Pendente</option>
                           <option value="em_andamento">Em andamento</option>
-                          {userCanClose && <option value="concluida">Concluída</option>}
-                          {userCanClose && <option value="arquivada">Arquivada</option>}
+                          <option value="concluida">Finalizada</option>
+                          {userCanReopen && <option value="arquivada">Arquivada</option>}
                         </select>
                       )}
 
@@ -1240,7 +1401,17 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           </button>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {canDeliver && (
+                            <button
+                              type="button"
+                              onClick={() => openDeliverModal(row)}
+                              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-2xs cursor-pointer"
+                            >
+                              <CheckCircle2 size={14} aria-hidden="true" />
+                              <span>Entregar</span>
+                            </button>
+                          )}
                           {canEdit && (
                             <button
                               type="button"
@@ -1255,7 +1426,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                             <button
                               type="button"
                               onClick={() => setPendingDeleteId(row.id)}
-                              aria-label={`Excluir atividade ${row.atividade}`}
+                              aria-label={`Excluir tarefa ${row.atividade}`}
                               className="min-w-[40px] min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer"
                             >
                               <Trash2 size={15} aria-hidden="true" />
@@ -1277,11 +1448,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   {(
                     [
                       ['data', 'Data'],
-                      ['atividade', 'Atividade'],
+                      ...(userIsDirector ? ([['dataEntrega', 'Entrega']] as [SortField, string][]) : []),
+                      ['atividade', 'Tarefa'],
                       ['origem', 'Origem'],
                       ['numero', 'Número'],
                       ['inscricao', 'Inscrição'],
-                      ['funcionarioNome', 'Funcionário'],
+                      ...(userIsDirector ? ([['funcionarioNome', 'Servidor']] as [SortField, string][]) : []),
                       ['status', 'Status'],
                     ] as [SortField, string][]
                   ).map(([field, label]) => {
@@ -1331,7 +1503,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   const statusMeta = ACTIVITY_STATUS_META[row.status];
                   const canDelete = canDeleteActivity(user, row);
                   const canEdit = canEditActivity(user, row);
-                  const rowLocked = !userCanClose && isActivityClosed(row.status);
+                  const canDeliver = canDeliverActivity(user, row);
+                  const rowLocked = !userCanReopen && isActivityClosed(row.status);
 
                   return (
                     <tr
@@ -1343,6 +1516,19 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                       <td className="px-3.5 py-3 font-mono font-semibold text-slate-700 whitespace-nowrap tabular-nums">
                         {formatDateBr(row.data)}
                       </td>
+
+                      {userIsDirector && (
+                        <td className="px-3.5 py-3 font-mono whitespace-nowrap tabular-nums">
+                          {row.dataEntrega ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                              <CheckCircle2 size={11} aria-hidden="true" />
+                              {formatDateBr(row.dataEntrega)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      )}
 
                       <td className="px-3.5 py-3 font-bold text-slate-900 min-w-[200px]">
                         {row.atividade}
@@ -1366,15 +1552,17 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         {row.inscricao || <span className="text-slate-500 font-normal">—</span>}
                       </td>
 
-                      <td className="px-3.5 py-3 text-slate-800 font-medium whitespace-nowrap">
-                        {row.funcionarioNome}
-                      </td>
+                      {userIsDirector && (
+                        <td className="px-3.5 py-3 text-slate-800 font-medium whitespace-nowrap">
+                          {row.funcionarioNome}
+                        </td>
+                      )}
 
                       {/* Edição rápida de status direto na célula */}
                       <td className="px-3.5 py-3 whitespace-nowrap">
                         {rowLocked ? (
                           <span
-                            title="Tarefa encerrada — somente diretores podem alterar"
+                            title="Tarefa finalizada — somente diretores podem alterar"
                             className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full border text-[11px] font-bold ${statusMeta.bgClass} ${statusMeta.textClass}`}
                           >
                             <Lock size={11} aria-hidden="true" />
@@ -1382,7 +1570,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           </span>
                         ) : (
                           <select
-                            aria-label={`Alterar status da atividade ${row.atividade}`}
+                            aria-label={`Alterar status da tarefa ${row.atividade}`}
                             disabled={Boolean(updatingStatusIds[row.id])}
                             value={row.status}
                             onChange={(e) =>
@@ -1392,8 +1580,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           >
                             <option value="pendente">Pendente</option>
                             <option value="em_andamento">Em andamento</option>
-                            {userCanClose && <option value="concluida">Concluída</option>}
-                            {userCanClose && <option value="arquivada">Arquivada</option>}
+                            <option value="concluida">Finalizada</option>
+                            {userCanReopen && <option value="arquivada">Arquivada</option>}
                           </select>
                         )}
                       </td>
@@ -1450,19 +1638,30 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1">
+                            {canDeliver && (
+                              <button
+                                type="button"
+                                onClick={() => openDeliverModal(row)}
+                                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                                title="Entregar e finalizar tarefa com data de entrega"
+                              >
+                                <CheckCircle2 size={13} aria-hidden="true" />
+                                <span>Entregar</span>
+                              </button>
+                            )}
                             {canEdit ? (
                               <button
                                 type="button"
                                 onClick={() => openEditModal(row)}
-                                aria-label={`Editar atividade ${row.atividade}`}
+                                aria-label={`Editar tarefa ${row.atividade}`}
                                 className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
-                                title={userIsDirector ? 'Editar tarefa' : 'Atualizar dados e datas'}
+                                title={userIsDirector ? 'Editar tarefa' : 'Atualizar dados e observações'}
                               >
                                 <Pencil size={15} aria-hidden="true" />
                               </button>
                             ) : (
                               <span
-                                title="Tarefa encerrada pela Diretoria"
+                                title="Tarefa finalizada"
                                 className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center text-slate-400"
                               >
                                 <Lock size={14} aria-hidden="true" />
@@ -1472,7 +1671,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                               <button
                                 type="button"
                                 onClick={() => setPendingDeleteId(row.id)}
-                                aria-label={`Excluir atividade ${row.atividade}`}
+                                aria-label={`Excluir tarefa ${row.atividade}`}
                                 className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                                 title="Excluir tarefa"
                               >
@@ -1567,6 +1766,106 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         )}
       </section>
 
+      {/* Modal de Entrega / Finalização de Tarefa */}
+      <Modal
+        open={Boolean(deliverTarget)}
+        onClose={() => setDeliverTarget(null)}
+        closeDisabled={delivering}
+        closeLabel="Fechar modal de entrega"
+        maxWidthClass="max-w-md"
+        title="Entregar e Finalizar Tarefa"
+        subtitle={
+          deliverTarget
+            ? `Informe a data de entrega para finalizar esta tarefa (${config.sigla}).`
+            : undefined
+        }
+        icon={
+          <span className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center">
+            <CheckCircle2 size={18} aria-hidden="true" />
+          </span>
+        }
+        onSubmit={handleConfirmDeliver}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={delivering}
+              onClick={() => setDeliverTarget(null)}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={delivering || !deliverDate}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+            >
+              {delivering ? (
+                <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 size={15} aria-hidden="true" />
+              )}
+              <span>Confirmar Entrega</span>
+            </button>
+          </>
+        }
+      >
+        {deliverTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
+              <p className="text-sm font-bold text-slate-900">{deliverTarget.atividade}</p>
+              <p className="text-xs text-slate-600">
+                Responsável: <strong className="text-slate-800">{deliverTarget.funcionarioNome}</strong>
+                {deliverTarget.numero ? ` · Nº ${deliverTarget.numero}` : ''}
+                {deliverTarget.inscricao ? ` · Insc. ${deliverTarget.inscricao}` : ''}
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="deliver-date"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Data de Entrega *
+              </label>
+              <input
+                id="deliver-date"
+                type="date"
+                required
+                value={deliverDate}
+                onChange={(e) => setDeliverDate(e.target.value)}
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-mono font-semibold text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="deliver-notes"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+              >
+                Observações da Entrega (opcional)
+              </label>
+              <textarea
+                id="deliver-notes"
+                rows={3}
+                maxLength={4000}
+                placeholder="Ex.: Protocolo respondido no 1Doc, FAC gerada e conferida..."
+                value={deliverNotes}
+                onChange={(e) => setDeliverNotes(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-500"
+              />
+            </div>
+
+            {!userIsDirector && (
+              <p className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900">
+                Ao confirmar a entrega, o status mudará para <strong>Finalizada</strong> com a data
+                informada e esta tarefa sairá da sua lista.
+              </p>
+            )}
+          </div>
+        )}
+      </Modal>
+
       {/* Modal de Edição Completa */}
       <Modal
         open={Boolean(editingRecord && editDraft)}
@@ -1577,7 +1876,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         closeDisabled={saving}
         closeLabel="Fechar modal de edição"
         maxWidthClass="max-w-2xl"
-        title={`Editar Registro de Atividade (${config.sigla})`}
+        title={`${userIsDirector ? 'Editar Tarefa' : 'Atualizar Tarefa'} (${config.sigla})`}
         onSubmit={handleSaveEdit}
         footer={
           <>
@@ -1632,19 +1931,52 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               <select
                 id="ed-status"
                 value={editDraft.status}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextStatus = e.target.value as ActivityStatus;
                   setEditDraft((p) =>
-                    p ? { ...p, status: e.target.value as ActivityStatus } : p
-                  )
-                }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                    p
+                      ? {
+                          ...p,
+                          status: nextStatus,
+                          dataEntrega:
+                            nextStatus === 'concluida'
+                              ? p.dataEntrega || todayIso()
+                              : nextStatus === 'pendente' || nextStatus === 'em_andamento'
+                                ? ''
+                                : p.dataEntrega,
+                        }
+                      : p
+                  );
+                }}
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold"
               >
                 <option value="pendente">Pendente</option>
                 <option value="em_andamento">Em andamento</option>
-                {userCanClose && <option value="concluida">Concluída</option>}
-                {userCanClose && <option value="arquivada">Arquivada</option>}
+                <option value="concluida">Finalizada</option>
+                {userCanReopen && <option value="arquivada">Arquivada</option>}
               </select>
             </div>
+
+            {editDraft.status === 'concluida' && (
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="ed-data-entrega"
+                  className="block text-xs font-bold uppercase tracking-wider text-emerald-800 mb-1"
+                >
+                  Data de Entrega *
+                </label>
+                <input
+                  id="ed-data-entrega"
+                  type="date"
+                  required
+                  value={editDraft.dataEntrega || ''}
+                  onChange={(e) =>
+                    setEditDraft((p) => (p ? { ...p, dataEntrega: e.target.value } : p))
+                  }
+                  className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/40 text-base sm:text-sm font-mono font-semibold text-slate-900"
+                />
+              </div>
+            )}
 
             <div className="sm:col-span-2">
               <label

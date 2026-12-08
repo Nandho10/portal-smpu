@@ -65,6 +65,10 @@ rules_version = '2';
 // Fields:
 //   - departmentId: string (required, enum: 'decater' | 'degeo', immutable for non-admins)
 //   - data: string (required, YYYY-MM-DD, exact 10 chars)
+//   - dataEntrega: string | null (optional, empty '' or YYYY-MM-DD exact 10 chars;
+//       required valid YYYY-MM-DD when non-director staff finalize a task as 'concluida')
+//   - entreguePor: string | null (optional, 0..128 chars; when non-director staff
+//       finalize a task, must be absent, null, empty '', or == request.auth.uid)
 //   - atividade: string (required, 1..300 chars)
 //   - origem: string | null (optional, 0..200 chars)
 //   - numero: string | null (optional, 0..100 chars)
@@ -82,13 +86,18 @@ rules_version = '2';
 //
 // Workflow Note:
 //   Only active Directors (`role == 'admin'` or `serverType == 'diretor'`) with
-//   department access may create, close (`concluida` | `arquivada`), reopen,
-//   reassign (`funcionarioId` | `funcionarioNome`), or delete activities.
-//   Active non-director staff with department access may update open activities
-//   (`pendente` | `em_andamento`) within their department without closing them
-//   or modifying assignment/department. Active users may also read activities
-//   assigned to them (`funcionarioId == request.auth.uid`) for real-time
-//   notification listeners.
+//   department access may create, reopen, archive (`arquivada`), reassign
+//   (`funcionarioId` | `funcionarioNome`), edit task definitions (`atividade` |
+//   `origem`), or delete activities (only active admins may change `departmentId`).
+//   Active non-director staff with department access may update only open
+//   activities (`pendente` | `em_andamento`) assigned to themselves
+//   (`funcionarioId == request.auth.uid`) within the same department without
+//   modifying Director-owned assignment/definition fields; they may keep the task
+//   open (`pendente` | `em_andamento`) or deliver/finalize it as `concluida` by
+//   providing a valid `dataEntrega` (YYYY-MM-DD) and optional `entreguePor`
+//   matching their own UID (never `arquivada`, and once closed cannot reopen or
+//   edit). Active users may also read activities assigned to them
+//   (`funcionarioId == request.auth.uid`) for real-time notification listeners.
 //
 // -----------------------------------------------------------------------------
 //
@@ -249,6 +258,13 @@ service cloud.firestore {
       return dateStr is string &&
              dateStr.size() == 10 &&
              dateStr.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$');
+    }
+
+    function isValidOptionalDateYYYYMMDD(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] == '' ||
+             isValidDateYYYYMMDD(data[field]);
     }
 
     function isValidIsoDateString(dateStr) {
@@ -510,7 +526,8 @@ service cloud.firestore {
 
     function isValidPortalActivity(data) {
       return hasOnlyAllowedFields([
-               'departmentId', 'data', 'atividade', 'origem', 'numero',
+               'departmentId', 'data', 'dataEntrega', 'entreguePor',
+               'atividade', 'origem', 'numero',
                'inscricao', 'funcionarioId', 'funcionarioNome', 'status',
                'descricao', 'observacoes', 'customFields',
                'createdAt', 'updatedAt', 'createdBy'
@@ -521,6 +538,8 @@ service cloud.firestore {
              ]) &&
              isValidDepartmentId(data.departmentId) &&
              isValidDateYYYYMMDD(data.data) &&
+             isValidOptionalDateYYYYMMDD(data, 'dataEntrega') &&
+             isValidOptionalString(data, 'entreguePor', 128) &&
              isNonEmptyString(data.atividade, 300) &&
              isValidOptionalString(data, 'origem', 200) &&
              isValidOptionalString(data, 'numero', 100) &&
@@ -627,9 +646,13 @@ service cloud.firestore {
                        isRecentIfTimestamp(request.resource.data.updatedAt);
 
       // Active directors with department access can update activities (only
-      // admins may move an activity across departments). Non-director staff
-      // with department access can update only open activities within the same
-      // department without closing them or changing assignment. Authorship
+      // admins may move an activity across departments), including opening,
+      // finalizing, reopening, or archiving. Non-director staff with department
+      // access may update only open activities assigned to themselves within
+      // the same department without altering Director-owned assignment or
+      // definition fields; they may keep status open ('pendente' | 'em_andamento')
+      // or deliver/finalize as 'concluida' with a mandatory valid `dataEntrega`
+      // (never 'arquivada', and once closed cannot reopen or edit). Authorship
       // (`createdBy`, `createdAt`) is immutable for all roles.
       allow update: if hasDepartmentAccess(resource.data.departmentId) &&
                        isValidPortalActivity(request.resource.data) &&
@@ -642,8 +665,24 @@ service cloud.firestore {
                          (!isDirector() &&
                           request.resource.data.departmentId == resource.data.departmentId &&
                           !isClosedActivityStatus(resource.data.status) &&
-                          !isClosedActivityStatus(request.resource.data.status) &&
-                          areImmutableFieldsUnchanged(['funcionarioId', 'funcionarioNome']))
+                          'funcionarioId' in resource.data &&
+                          resource.data.funcionarioId == request.auth.uid &&
+                          areImmutableFieldsUnchanged(['funcionarioId', 'funcionarioNome', 'atividade', 'origem']) &&
+                          (
+                            (request.resource.data.status in ['pendente', 'em_andamento'] &&
+                             (areImmutableFieldsUnchanged(['entreguePor']) ||
+                              !('entreguePor' in request.resource.data) ||
+                              request.resource.data.entreguePor == null ||
+                              request.resource.data.entreguePor == '' ||
+                              request.resource.data.entreguePor == request.auth.uid)) ||
+                            (request.resource.data.status == 'concluida' &&
+                             'dataEntrega' in request.resource.data &&
+                             isValidDateYYYYMMDD(request.resource.data.dataEntrega) &&
+                             (!('entreguePor' in request.resource.data) ||
+                              request.resource.data.entreguePor == null ||
+                              request.resource.data.entreguePor == '' ||
+                              request.resource.data.entreguePor == request.auth.uid))
+                          ))
                        );
 
       // Only active directors with access to the activity's department can delete it.
