@@ -38,6 +38,7 @@ import {
   isDirector,
 } from '../../../core/auth/rbac';
 import { portalBackend } from '../../../core/repositories';
+import { FIREBASE_ENV } from '../../../core/config/env';
 import {
   ACTIVITY_STATUS_META,
   type ActivityInput,
@@ -75,12 +76,25 @@ function formatDateBr(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-function formatActivityUpdateError(err: unknown, fallback: string): string {
-  if (!(err instanceof Error)) return fallback;
+function formatActivityUpdateError(
+  err: unknown,
+  fallback: string,
+  context?: Record<string, unknown>
+): string {
+  if (!(err instanceof Error)) {
+    console.error('[ActivitySheet] Erro inesperado ao atualizar tarefa:', err, context);
+    return fallback;
+  }
   const code = (err as { code?: string }).code || '';
   const msg = err.message || '';
+  console.error('[ActivitySheet] Falha ao atualizar tarefa no Firestore:', {
+    projectId: FIREBASE_ENV.projectId || '(local)',
+    code,
+    message: msg,
+    ...context,
+  });
   if (code.includes('permission-denied') || msg.toLowerCase().includes('insufficient permissions')) {
-    return 'Sem permissão no Firestore para atualizar esta tarefa. Verifique se as regras (firestore.rules) foram publicadas no Firebase Console e se a tarefa está atribuída ao seu usuário.';
+    return `Sem permissão no Firestore (${code || 'permission-denied'}). Veja o detalhe técnico no Console (F12) e confirme se o botão Publicar foi clicado em Regras.`;
   }
   return msg || fallback;
 }
@@ -447,7 +461,22 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         showToast('success', 'Tarefa arquivada. Acesse pelo filtro Arquivadas.');
       }
     } catch (err) {
-      showToast('error', formatActivityUpdateError(err, 'Erro ao atualizar status.'));
+      showToast(
+        'error',
+        formatActivityUpdateError(err, 'Erro ao atualizar status.', {
+          action: 'inlineStatus',
+          activityId: record.id,
+          recordDepartmentId: record.departmentId,
+          recordStatus: record.status,
+          recordFuncionarioId: record.funcionarioId,
+          recordFuncionarioNome: record.funcionarioNome,
+          recordCreatedBy: record.createdBy,
+          actorUid: user?.uid,
+          actorRole: user?.role,
+          actorDepartments: user?.departments,
+          nextStatus,
+        })
+      );
     } finally {
       setUpdatingStatusIds((prev) => {
         const next = { ...prev };
@@ -471,7 +500,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           : 'Tarefa restaurada para Finalizadas.'
       );
     } catch (err) {
-      showToast('error', formatActivityUpdateError(err, 'Erro ao arquivar tarefa.'));
+      showToast(
+        'error',
+        formatActivityUpdateError(err, 'Erro ao arquivar tarefa.', {
+          action: 'toggleArchive',
+          activityId: record.id,
+          actorUid: user?.uid,
+          nextStatus,
+        })
+      );
     } finally {
       setUpdatingStatusIds((prev) => {
         const next = { ...prev };
@@ -507,7 +544,14 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         }.`
       );
     } catch (err) {
-      showToast('error', formatActivityUpdateError(err, 'Erro ao arquivar tarefas concluídas.'));
+      showToast(
+        'error',
+        formatActivityUpdateError(err, 'Erro ao arquivar tarefas concluídas.', {
+          action: 'bulkArchive',
+          count: completedIds.length,
+          actorUid: user?.uid,
+        })
+      );
     } finally {
       setArchivingBulk(false);
     }
@@ -554,32 +598,32 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }
 
     setSaving(true);
-    try {
-      const assignedUser = departmentUsers.find((u) => u.uid === editDraft.funcionarioId);
-      const isFinalizing = editDraft.status === 'concluida';
-      const normalizedDeliveryDate = isFinalizing ? editDraft.dataEntrega || todayIso() : '';
-      const patch: Partial<ActivityInput> = userIsDirector
-        ? {
-            ...editDraft,
-            atividade: editDraft.atividade.trim(),
-            origem: editDraft.origem.trim(),
-            numero: editDraft.numero.trim(),
-            inscricao: editDraft.inscricao.trim(),
-            funcionarioId: assignedUser ? assignedUser.uid : editDraft.funcionarioId,
-            funcionarioNome: assignedUser ? assignedUser.nome : editDraft.funcionarioNome.trim(),
-            dataEntrega: normalizedDeliveryDate,
-            ...(isFinalizing ? { entreguePor: editDraft.entreguePor || user.uid } : {}),
-            descricao: editDraft.descricao.trim(),
-            observacoes: editDraft.observacoes.trim(),
-          }
-        : {
-            // Servidores podem alterar apenas Status, Data de Entrega e Observações
-            status: editDraft.status,
-            dataEntrega: isFinalizing ? normalizedDeliveryDate : editDraft.dataEntrega || '',
-            ...(isFinalizing ? { entreguePor: user.uid } : {}),
-            observacoes: editDraft.observacoes.trim(),
-          };
+    const assignedUser = departmentUsers.find((u) => u.uid === editDraft.funcionarioId);
+    const isFinalizing = editDraft.status === 'concluida';
+    const normalizedDeliveryDate = isFinalizing ? editDraft.dataEntrega || todayIso() : '';
+    const patch: Partial<ActivityInput> = userIsDirector
+      ? {
+          ...editDraft,
+          atividade: editDraft.atividade.trim(),
+          origem: editDraft.origem.trim(),
+          numero: editDraft.numero.trim(),
+          inscricao: editDraft.inscricao.trim(),
+          funcionarioId: assignedUser ? assignedUser.uid : editDraft.funcionarioId,
+          funcionarioNome: assignedUser ? assignedUser.nome : editDraft.funcionarioNome.trim(),
+          dataEntrega: normalizedDeliveryDate,
+          ...(isFinalizing ? { entreguePor: editDraft.entreguePor || user.uid } : {}),
+          descricao: editDraft.descricao.trim(),
+          observacoes: editDraft.observacoes.trim(),
+        }
+      : {
+          // Servidores podem alterar apenas Status, Data de Entrega e Observações
+          status: editDraft.status,
+          dataEntrega: isFinalizing ? normalizedDeliveryDate : editDraft.dataEntrega || '',
+          ...(isFinalizing ? { entreguePor: user.uid } : {}),
+          observacoes: editDraft.observacoes.trim(),
+        };
 
+    try {
       const updated = await portalBackend.activities.update(editingRecord.id, patch);
       setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setEditingRecord(null);
@@ -593,7 +637,25 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           : 'Tarefa atualizada com sucesso.'
       );
     } catch (err) {
-      showToast('error', formatActivityUpdateError(err, 'Erro ao salvar alterações.'));
+      showToast(
+        'error',
+        formatActivityUpdateError(err, 'Erro ao salvar alterações.', {
+          action: 'saveEdit',
+          activityId: editingRecord.id,
+          recordDepartmentId: editingRecord.departmentId,
+          recordStatus: editingRecord.status,
+          recordFuncionarioId: editingRecord.funcionarioId,
+          recordFuncionarioNome: editingRecord.funcionarioNome,
+          recordCreatedBy: editingRecord.createdBy,
+          actorUid: user.uid,
+          actorRole: user.role,
+          actorDepartments: user.departments,
+          patchKeys: Object.keys(patch),
+          patchStatus: patch.status,
+          patchDataEntrega: patch.dataEntrega,
+          patchEntreguePor: patch.entreguePor,
+        })
+      );
     } finally {
       setSaving(false);
     }
