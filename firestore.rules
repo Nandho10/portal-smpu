@@ -87,17 +87,19 @@ rules_version = '2';
 // Workflow Note:
 //   Only active Directors (`role == 'admin'` or `serverType == 'diretor'`) with
 //   department access may create, reopen, archive (`arquivada`), reassign
-//   (`funcionarioId` | `funcionarioNome`), edit task definitions (`atividade` |
-//   `origem`), or delete activities (only active admins may change `departmentId`).
-//   Active non-director staff with department access may update only open
-//   activities (`pendente` | `em_andamento`) assigned to themselves
-//   (`funcionarioId == request.auth.uid`) within the same department without
-//   modifying Director-owned assignment/definition fields; they may keep the task
-//   open (`pendente` | `em_andamento`) or deliver/finalize it as `concluida` by
-//   providing a valid `dataEntrega` (YYYY-MM-DD) and optional `entreguePor`
-//   matching their own UID (never `arquivada`, and once closed cannot reopen or
-//   edit). Active users may also read activities assigned to them
-//   (`funcionarioId == request.auth.uid`) for real-time notification listeners.
+//   (`funcionarioId` | `funcionarioNome`), edit task definitions/metadata
+//   (`data` | `atividade` | `origem` | `numero` | `inscricao` | `descricao` |
+//   `customFields`), or delete activities (only active admins may change
+//   `departmentId`). Active non-director staff with department access may
+//   update only open activities (`pendente` | `em_andamento`) assigned to
+//   themselves (`funcionarioId == request.auth.uid`), modifying ONLY the
+//   allowlisted fields (`status`, `dataEntrega`, `entreguePor`, `observacoes`,
+//   `updatedAt`); they may keep the task open (`pendente` | `em_andamento`) or
+//   deliver/finalize it as `concluida` by providing a valid `dataEntrega`
+//   (YYYY-MM-DD) and optional `entreguePor` matching their own UID (never
+//   `arquivada`, and once closed cannot reopen or edit). Active users may also
+//   read activities assigned to them (`funcionarioId == request.auth.uid`) for
+//   real-time notification listeners.
 //
 // -----------------------------------------------------------------------------
 //
@@ -648,12 +650,18 @@ service cloud.firestore {
       // Active directors with department access can update activities (only
       // admins may move an activity across departments), including opening,
       // finalizing, reopening, or archiving. Non-director staff with department
-      // access may update only open activities assigned to themselves within
-      // the same department without altering Director-owned assignment or
-      // definition fields; they may keep status open ('pendente' | 'em_andamento')
-      // or deliver/finalize as 'concluida' with a mandatory valid `dataEntrega`
-      // (never 'arquivada', and once closed cannot reopen or edit). Authorship
-      // (`createdBy`, `createdAt`) is immutable for all roles.
+      // access may update only open activities assigned to themselves
+      // (`funcionarioId == request.auth.uid`) and may modify ONLY the strict
+      // allowlist `['status', 'dataEntrega', 'entreguePor', 'observacoes',
+      // 'updatedAt']` (all other fields — `data`, `atividade`, `origem`,
+      // `numero`, `inscricao`, `funcionarioId`, `funcionarioNome`, `descricao`,
+      // `customFields`, `departmentId`, `createdAt`, `createdBy` — must remain
+      // unchanged). Staff may keep status open ('pendente' | 'em_andamento')
+      // without attributing `entreguePor` to another user, or deliver/finalize
+      // as 'concluida' with a mandatory valid YYYY-MM-DD `dataEntrega` and
+      // `entreguePor` absent/null/empty/`request.auth.uid` (never 'arquivada',
+      // and once closed cannot reopen or edit). Authorship (`createdBy`,
+      // `createdAt`) is immutable for all roles.
       allow update: if hasDepartmentAccess(resource.data.departmentId) &&
                        isValidPortalActivity(request.resource.data) &&
                        areImmutableFieldsUnchanged(['createdAt', 'createdBy']) &&
@@ -663,11 +671,12 @@ service cloud.firestore {
                           (request.resource.data.departmentId == resource.data.departmentId ||
                            isAdmin())) ||
                          (!isDirector() &&
-                          request.resource.data.departmentId == resource.data.departmentId &&
                           !isClosedActivityStatus(resource.data.status) &&
                           'funcionarioId' in resource.data &&
                           resource.data.funcionarioId == request.auth.uid &&
-                          areImmutableFieldsUnchanged(['funcionarioId', 'funcionarioNome', 'atividade', 'origem']) &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                            'status', 'dataEntrega', 'entreguePor', 'observacoes', 'updatedAt'
+                          ]) &&
                           (
                             (request.resource.data.status in ['pendente', 'em_andamento'] &&
                              (areImmutableFieldsUnchanged(['entreguePor']) ||

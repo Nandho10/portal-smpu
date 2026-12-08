@@ -28,7 +28,6 @@ import { useAuth } from '../../../core/auth/AuthContext';
 import {
   canCreateActivity,
   canDeleteActivity,
-  canDeliverActivity,
   canEditActivity,
   canReopenActivity,
   isActivityAssignedToUser,
@@ -123,11 +122,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     customFields: {},
   }));
 
-  // Modal de entrega (finalização), edição detalhada e importação
-  const [deliverTarget, setDeliverTarget] = useState<ActivityRecord | null>(null);
-  const [deliverDate, setDeliverDate] = useState(todayIso);
-  const [deliverNotes, setDeliverNotes] = useState('');
-  const [delivering, setDelivering] = useState(false);
+  // Modal de edição detalhada e importação
   const [editingRecord, setEditingRecord] = useState<ActivityRecord | null>(null);
   const [editDraft, setEditDraft] = useState<ActivityInput | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -374,50 +369,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }
   };
 
-  const openDeliverModal = (record: ActivityRecord) => {
-    if (!canDeliverActivity(user, record)) {
-      showToast('error', 'Você não tem permissão para finalizar esta tarefa.');
-      return;
-    }
-    setDeliverTarget(record);
-    setDeliverDate(todayIso());
-    setDeliverNotes(record.observacoes || '');
-  };
-
-  const handleConfirmDeliver = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!deliverTarget || !user || !deliverDate || delivering) return;
-
-    setDelivering(true);
-    try {
-      const updated = await portalBackend.activities.update(deliverTarget.id, {
-        status: 'concluida',
-        dataEntrega: deliverDate,
-        entreguePor: user.uid,
-        observacoes: deliverNotes.trim(),
-      });
-      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      const deliveredDateLabel = formatDateBr(deliverDate);
-      setDeliverTarget(null);
-      showToast(
-        'success',
-        userIsDirector
-          ? `Tarefa marcada como finalizada com entrega em ${deliveredDateLabel}.`
-          : `Tarefa entregue e finalizada em ${deliveredDateLabel}. Ela saiu da sua lista de tarefas.`
-      );
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Erro ao entregar tarefa.');
-    } finally {
-      setDelivering(false);
-    }
-  };
-
   const handleInlineStatusChange = async (record: ActivityRecord, nextStatus: ActivityStatus) => {
     if (record.status === nextStatus || updatingStatusIds[record.id]) return;
 
-    // Ao selecionar "Finalizada" no dropdown, abre o modal para registrar a Data de Entrega
+    // Ao selecionar "Finalizada" no dropdown, abre o modal de edição já posicionado em Finalizada com a data de entrega
     if (nextStatus === 'concluida') {
-      openDeliverModal(record);
+      openEditModal(record, 'concluida');
       return;
     }
 
@@ -445,16 +402,20 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }
   };
 
-  const openEditModal = (record: ActivityRecord) => {
+  const openEditModal = (record: ActivityRecord, presetStatus?: ActivityStatus) => {
     if (!canEditActivity(user, record)) {
       showToast('error', 'Esta tarefa já foi finalizada. Somente diretores podem alterá-la.');
       return;
     }
+    const nextStatus = presetStatus || record.status;
     setEditingRecord(record);
     setEditDraft({
       departmentId: record.departmentId,
       data: record.data,
-      dataEntrega: record.dataEntrega || '',
+      dataEntrega:
+        nextStatus === 'concluida'
+          ? record.dataEntrega || todayIso()
+          : record.dataEntrega || '',
       entreguePor: record.entreguePor || '',
       atividade: record.atividade,
       origem: record.origem,
@@ -462,7 +423,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       inscricao: record.inscricao,
       funcionarioId: record.funcionarioId,
       funcionarioNome: record.funcionarioNome,
-      status: record.status,
+      status: nextStatus,
       descricao: record.descricao,
       observacoes: record.observacoes,
       customFields: { ...(record.customFields || {}) },
@@ -501,15 +462,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             observacoes: editDraft.observacoes.trim(),
           }
         : {
-            // Servidores atualizam progresso, dados e podem entregar (finalizar) com data de entrega
-            data: editDraft.data,
+            // Servidores podem alterar apenas Status, Data de Entrega e Observações
             status: editDraft.status,
-            ...(isFinalizing ? { dataEntrega: normalizedDeliveryDate, entreguePor: user.uid } : {}),
-            numero: editDraft.numero.trim(),
-            inscricao: editDraft.inscricao.trim(),
-            descricao: editDraft.descricao.trim(),
+            dataEntrega: isFinalizing ? normalizedDeliveryDate : editDraft.dataEntrega || '',
+            ...(isFinalizing ? { entreguePor: user.uid } : {}),
             observacoes: editDraft.observacoes.trim(),
-            customFields: editDraft.customFields,
           };
 
       const updated = await portalBackend.activities.update(editingRecord.id, patch);
@@ -518,8 +475,10 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       setEditDraft(null);
       showToast(
         'success',
-        isFinalizing && !userIsDirector
-          ? `Tarefa entregue e finalizada em ${formatDateBr(normalizedDeliveryDate)}. Ela saiu da sua lista.`
+        isFinalizing
+          ? userIsDirector
+            ? `Tarefa finalizada com data de entrega em ${formatDateBr(normalizedDeliveryDate)}.`
+            : `Tarefa entregue e finalizada em ${formatDateBr(normalizedDeliveryDate)}. Ela saiu da sua lista.`
           : 'Tarefa atualizada com sucesso.'
       );
     } catch (err) {
@@ -1279,7 +1238,6 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 const statusMeta = ACTIVITY_STATUS_META[row.status];
                 const canDelete = canDeleteActivity(user, row);
                 const canEdit = canEditActivity(user, row);
-                const canDeliver = canDeliverActivity(user, row);
                 const rowLocked = !userCanReopen && isActivityClosed(row.status);
 
                 return (
@@ -1402,16 +1360,6 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         </div>
                       ) : (
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          {canDeliver && (
-                            <button
-                              type="button"
-                              onClick={() => openDeliverModal(row)}
-                              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-2xs cursor-pointer"
-                            >
-                              <CheckCircle2 size={14} aria-hidden="true" />
-                              <span>Entregar</span>
-                            </button>
-                          )}
                           {canEdit && (
                             <button
                               type="button"
@@ -1503,7 +1451,6 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   const statusMeta = ACTIVITY_STATUS_META[row.status];
                   const canDelete = canDeleteActivity(user, row);
                   const canEdit = canEditActivity(user, row);
-                  const canDeliver = canDeliverActivity(user, row);
                   const rowLocked = !userCanReopen && isActivityClosed(row.status);
 
                   return (
@@ -1638,24 +1585,13 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1">
-                            {canDeliver && (
-                              <button
-                                type="button"
-                                onClick={() => openDeliverModal(row)}
-                                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition-colors cursor-pointer"
-                                title="Entregar e finalizar tarefa com data de entrega"
-                              >
-                                <CheckCircle2 size={13} aria-hidden="true" />
-                                <span>Entregar</span>
-                              </button>
-                            )}
                             {canEdit ? (
                               <button
                                 type="button"
                                 onClick={() => openEditModal(row)}
                                 aria-label={`Editar tarefa ${row.atividade}`}
                                 className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
-                                title={userIsDirector ? 'Editar tarefa' : 'Atualizar dados e observações'}
+                                title={userIsDirector ? 'Editar tarefa' : 'Atualizar status, data de entrega e observações'}
                               >
                                 <Pencil size={15} aria-hidden="true" />
                               </button>
@@ -1766,107 +1702,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         )}
       </section>
 
-      {/* Modal de Entrega / Finalização de Tarefa */}
-      <Modal
-        open={Boolean(deliverTarget)}
-        onClose={() => setDeliverTarget(null)}
-        closeDisabled={delivering}
-        closeLabel="Fechar modal de entrega"
-        maxWidthClass="max-w-md"
-        title="Entregar e Finalizar Tarefa"
-        subtitle={
-          deliverTarget
-            ? `Informe a data de entrega para finalizar esta tarefa (${config.sigla}).`
-            : undefined
-        }
-        icon={
-          <span className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center">
-            <CheckCircle2 size={18} aria-hidden="true" />
-          </span>
-        }
-        onSubmit={handleConfirmDeliver}
-        footer={
-          <>
-            <button
-              type="button"
-              disabled={delivering}
-              onClick={() => setDeliverTarget(null)}
-              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={delivering || !deliverDate}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-            >
-              {delivering ? (
-                <Loader2 size={15} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <CheckCircle2 size={15} aria-hidden="true" />
-              )}
-              <span>Confirmar Entrega</span>
-            </button>
-          </>
-        }
-      >
-        {deliverTarget && (
-          <div className="space-y-4">
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
-              <p className="text-sm font-bold text-slate-900">{deliverTarget.atividade}</p>
-              <p className="text-xs text-slate-600">
-                Responsável: <strong className="text-slate-800">{deliverTarget.funcionarioNome}</strong>
-                {deliverTarget.numero ? ` · Nº ${deliverTarget.numero}` : ''}
-                {deliverTarget.inscricao ? ` · Insc. ${deliverTarget.inscricao}` : ''}
-              </p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="deliver-date"
-                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-              >
-                Data de Entrega *
-              </label>
-              <input
-                id="deliver-date"
-                type="date"
-                required
-                value={deliverDate}
-                onChange={(e) => setDeliverDate(e.target.value)}
-                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-mono font-semibold text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="deliver-notes"
-                className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
-              >
-                Observações da Entrega (opcional)
-              </label>
-              <textarea
-                id="deliver-notes"
-                rows={3}
-                maxLength={4000}
-                placeholder="Ex.: Protocolo respondido no 1Doc, FAC gerada e conferida..."
-                value={deliverNotes}
-                onChange={(e) => setDeliverNotes(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-500"
-              />
-            </div>
-
-            {!userIsDirector && (
-              <p className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900">
-                Ao confirmar a entrega, o status mudará para <strong>Finalizada</strong> com a data
-                informada e esta tarefa sairá da sua lista.
-              </p>
-            )}
-          </div>
-        )}
-      </Modal>
-
-      {/* Modal de Edição Completa */}
+      {/* Modal de Edição / Atualização de Tarefa */}
       <Modal
         open={Boolean(editingRecord && editDraft)}
         onClose={() => {
@@ -1893,11 +1729,23 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+              disabled={saving || (editDraft?.status === 'concluida' && !editDraft?.dataEntrega)}
+              className={`inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl disabled:opacity-60 text-white text-xs font-bold cursor-pointer ${
+                editDraft?.status === 'concluida'
+                  ? 'bg-emerald-700 hover:bg-emerald-800'
+                  : 'bg-brand-dark hover:bg-brand-darker'
+              }`}
             >
-              {saving ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
-              <span>Salvar Alterações</span>
+              {saving ? (
+                <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+              ) : editDraft?.status === 'concluida' ? (
+                <CheckCircle2 size={15} aria-hidden="true" />
+              ) : (
+                <Check size={15} aria-hidden="true" />
+              )}
+              <span>
+                {editDraft?.status === 'concluida' ? 'Finalizar e Salvar' : 'Salvar Alterações'}
+              </span>
             </button>
           </>
         }
@@ -1915,9 +1763,10 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 id="ed-data"
                 type="date"
                 required
+                disabled={!userIsDirector}
                 value={editDraft.data}
                 onChange={(e) => setEditDraft((p) => (p ? { ...p, data: e.target.value } : p))}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-mono"
               />
             </div>
 
@@ -1941,7 +1790,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           dataEntrega:
                             nextStatus === 'concluida'
                               ? p.dataEntrega || todayIso()
-                              : nextStatus === 'pendente' || nextStatus === 'em_andamento'
+                              : userIsDirector &&
+                                  (nextStatus === 'pendente' || nextStatus === 'em_andamento')
                                 ? ''
                                 : p.dataEntrega,
                         }
@@ -1957,24 +1807,36 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               </select>
             </div>
 
-            {editDraft.status === 'concluida' && (
+            {(!userIsDirector || editDraft.status === 'concluida') && (
               <div className="sm:col-span-2">
                 <label
                   htmlFor="ed-data-entrega"
-                  className="block text-xs font-bold uppercase tracking-wider text-emerald-800 mb-1"
+                  className={`block text-xs font-bold uppercase tracking-wider mb-1 ${
+                    editDraft.status === 'concluida' ? 'text-emerald-800' : 'text-slate-700'
+                  }`}
                 >
-                  Data de Entrega *
+                  Data de Entrega {editDraft.status === 'concluida' ? '*' : ''}
                 </label>
                 <input
                   id="ed-data-entrega"
                   type="date"
-                  required
+                  required={editDraft.status === 'concluida'}
                   value={editDraft.dataEntrega || ''}
                   onChange={(e) =>
                     setEditDraft((p) => (p ? { ...p, dataEntrega: e.target.value } : p))
                   }
-                  className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/40 text-base sm:text-sm font-mono font-semibold text-slate-900"
+                  className={`w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border text-base sm:text-sm font-mono font-semibold text-slate-900 ${
+                    editDraft.status === 'concluida'
+                      ? 'border-emerald-300 bg-emerald-50/40'
+                      : 'border-slate-300 bg-white'
+                  }`}
                 />
+                {!userIsDirector && editDraft.status === 'concluida' && (
+                  <p className="mt-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs text-emerald-900">
+                    Ao salvar como <strong>Finalizada</strong>, a tarefa será entregue com a data
+                    informada e sairá da sua lista.
+                  </p>
+                )}
               </div>
             )}
 
@@ -1995,7 +1857,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, atividade: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 text-sm"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
               />
             </div>
 
@@ -2015,7 +1877,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, origem: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 text-sm"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
               />
             </div>
 
@@ -2029,11 +1891,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               <input
                 id="ed-numero"
                 type="text"
+                disabled={!userIsDirector}
                 value={editDraft.numero}
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, numero: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-mono"
               />
             </div>
 
@@ -2047,11 +1910,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               <input
                 id="ed-inscricao"
                 type="text"
+                disabled={!userIsDirector}
                 value={editDraft.inscricao}
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, inscricao: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-mono"
               />
             </div>
 
@@ -2100,7 +1964,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   onChange={(e) =>
                     setEditDraft((p) => (p ? { ...p, funcionarioNome: e.target.value } : p))
                   }
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 text-sm"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
                 />
               )}
             </div>
@@ -2115,11 +1979,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               <textarea
                 id="ed-descricao"
                 rows={3}
+                disabled={!userIsDirector}
                 value={editDraft.descricao}
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, descricao: e.target.value } : p))
                 }
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
               />
             </div>
 
@@ -2152,6 +2017,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 {col.type === 'select' && col.options ? (
                   <select
                     id={`ed-extra-${col.key}`}
+                    disabled={!userIsDirector}
                     value={editDraft.customFields?.[col.key] || ''}
                     onChange={(e) =>
                       setEditDraft((p) =>
@@ -2166,7 +2032,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           : p
                       )
                     }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-medium"
                   >
                     <option value="">Selecionar...</option>
                     {col.options.map((opt) => (
@@ -2179,6 +2045,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   <input
                     id={`ed-extra-${col.key}`}
                     type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
+                    disabled={!userIsDirector}
                     placeholder={col.placeholder}
                     value={editDraft.customFields?.[col.key] || ''}
                     onChange={(e) =>
@@ -2194,7 +2061,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           : p
                       )
                     }
-                    className={`w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm placeholder:text-slate-500 ${
+                    className={`w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm placeholder:text-slate-500 ${
                       col.mono ? 'font-mono' : ''
                     }`}
                   />
