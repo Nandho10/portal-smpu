@@ -44,7 +44,7 @@ export interface ActivityRepository {
 }
 
 export interface ToolRepository {
-  listAll(defaults: ToolDefinition[]): Promise<ToolDefinition[]>;
+  listAll(defaults: ToolDefinition[], accessibleDepartments?: DepartmentId[]): Promise<ToolDefinition[]>;
   upsert(tool: ToolDefinition): Promise<ToolDefinition>;
   toggleEnabled(toolId: string, enabled: boolean, defaults: ToolDefinition[]): Promise<ToolDefinition>;
   remove(toolId: string): Promise<void>;

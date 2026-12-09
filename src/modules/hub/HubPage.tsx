@@ -10,7 +10,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useAuth } from '../../core/auth/AuthContext';
-import { getAccessibleDepartments } from '../../core/auth/rbac';
+import { canAccessTool, getAccessibleDepartments } from '../../core/auth/rbac';
 import { DEPARTMENT_REGISTRY } from '../../core/registry/departments';
 import { useTools } from '../../core/registry/ToolsContext';
 import { portalBackend } from '../../core/repositories';
@@ -93,7 +93,9 @@ export const HubPage: React.FC = () => {
           >
             {accessibleDepartments.map((deptId, index) => {
               const config = DEPARTMENT_REGISTRY[deptId];
-              const deptTools = getDepartmentTools(deptId, false);
+              const deptTools = getDepartmentTools(deptId, false).filter((tool) =>
+                canAccessTool(user, tool)
+              );
               const DeptIcon = deptId === 'decater' ? Building2 : Globe2;
 
               return (

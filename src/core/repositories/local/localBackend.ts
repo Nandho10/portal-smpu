@@ -422,17 +422,22 @@ export const localBackend: PortalBackend = {
   },
 
   tools: {
-    async listAll(defaults: ToolDefinition[]) {
+    async listAll(defaults: ToolDefinition[], accessibleDepartments?: DepartmentId[]) {
       const stored = readJson<ToolDefinition[] | null>(KEYS.tools, null);
       if (!stored) {
         writeJson(KEYS.tools, defaults);
-        return [...defaults].sort((a, b) => a.sortOrder - b.sortOrder);
       }
       // Garante que novas ferramentas registradas no código apareçam automaticamente
       const map = new Map<string, ToolDefinition>();
       defaults.forEach((tool) => map.set(tool.id, tool));
-      stored.forEach((tool) => map.set(tool.id, tool));
-      return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
+      (stored || []).forEach((tool) => map.set(tool.id, tool));
+      const merged = Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
+      if (!accessibleDepartments) return merged;
+      const allowed = new Set(accessibleDepartments);
+      return merged.filter((tool) => {
+        const toolDepts = Array.isArray(tool.departments) ? tool.departments : [tool.departmentId];
+        return toolDepts.some((d) => allowed.has(d));
+      });
     },
 
     async upsert(tool: ToolDefinition) {

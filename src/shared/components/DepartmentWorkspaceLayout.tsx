@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { ArrowLeft, BarChart3, Building2, ClipboardList, Globe2, Wrench } from 'lucide-react';
 import { useAuth } from '../../core/auth/AuthContext';
-import { canViewIndicators } from '../../core/auth/rbac';
+import { canAccessTool, canViewIndicators } from '../../core/auth/rbac';
 import { PortalShell } from '../../core/layout/PortalShell';
 import { useTools } from '../../core/registry/ToolsContext';
 import type { DepartmentModuleConfig } from '../../core/types';
@@ -16,7 +16,9 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
   const location = useLocation();
   const { getDepartmentTools } = useTools();
   const basePath = `/${config.id}`;
-  const activeTools = getDepartmentTools(config.id, false);
+  const activeTools = getDepartmentTools(config.id, false).filter((tool) =>
+    canAccessTool(user, tool)
+  );
   const showIndicators = canViewIndicators(user);
 
   const isActivitiesTab =

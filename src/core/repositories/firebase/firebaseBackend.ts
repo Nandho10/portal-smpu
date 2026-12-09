@@ -433,25 +433,60 @@ export const firebaseBackend: PortalBackend = {
   },
 
   tools: {
-    async listAll(defaults: ToolDefinition[]) {
+    async listAll(defaults: ToolDefinition[], accessibleDepartments?: DepartmentId[]) {
       const { db } = getFirebaseServices();
-      const snap = await getDocs(collection(db, COLLECTIONS.tools));
+      const colRef = collection(db, COLLECTIONS.tools);
       const map = new Map<string, ToolDefinition>();
       defaults.forEach((tool) => map.set(tool.id, tool));
-      snap.docs.forEach((d) => {
-        const data = d.data() as Partial<ToolDefinition>;
-        const base = map.get(d.id);
+
+      const docsById = new Map<string, Partial<ToolDefinition>>();
+
+      if (!accessibleDepartments) {
+        const snap = await getDocs(colRef);
+        snap.docs.forEach((d) => {
+          docsById.set(d.id, d.data() as Partial<ToolDefinition>);
+        });
+      } else {
+        const uniqueDepts = Array.from(new Set(accessibleDepartments));
+        if (uniqueDepts.length > 0) {
+          const queries = uniqueDepts.flatMap((dept) => [
+            getDocs(query(colRef, where('departmentId', '==', dept))),
+            getDocs(query(colRef, where('departments', 'array-contains', dept))),
+          ]);
+          const results = await Promise.allSettled(queries);
+          let fulfilledCount = 0;
+          let firstError: unknown = null;
+
+          results.forEach((res) => {
+            if (res.status === 'fulfilled') {
+              fulfilledCount += 1;
+              res.value.docs.forEach((d) => {
+                docsById.set(d.id, d.data() as Partial<ToolDefinition>);
+              });
+            } else if (!firstError) {
+              firstError = res.reason;
+            }
+          });
+
+          if (fulfilledCount === 0 && firstError) {
+            throw firstError;
+          }
+        }
+      }
+
+      docsById.forEach((data, docId) => {
+        const base = map.get(docId);
         const departmentId = data.departmentId ?? base?.departmentId ?? 'decater';
         const departments = Array.isArray(data.departments)
           ? data.departments.filter((dept): dept is DepartmentId => dept === 'decater' || dept === 'degeo')
           : base?.departments ?? [departmentId];
-        map.set(d.id, {
-          id: d.id,
+        map.set(docId, {
+          id: docId,
           departmentId,
           departments,
-          slug: data.slug ?? base?.slug ?? d.id,
-          name: data.name ?? base?.name ?? d.id,
-          shortName: base?.shortName ?? data.name ?? d.id,
+          slug: data.slug ?? base?.slug ?? docId,
+          name: data.name ?? base?.name ?? docId,
+          shortName: base?.shortName ?? data.name ?? docId,
           description: data.description ?? base?.description ?? '',
           category: base?.category ?? 'Ferramenta Departamental',
           iconName: base?.iconName ?? 'wrench',
@@ -463,6 +498,7 @@ export const firebaseBackend: PortalBackend = {
           isCore: base?.isCore ?? false,
         });
       });
+
       return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
     },
 

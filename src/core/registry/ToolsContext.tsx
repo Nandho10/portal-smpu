@@ -3,6 +3,7 @@ import { portalBackend } from '../repositories';
 import { getAllDefaultTools } from './departments';
 import { getToolDepartments, type DepartmentId, type ToolDefinition } from '../types';
 import { useAuth } from '../auth/AuthContext';
+import { getAccessibleDepartments, isAdmin } from '../auth/rbac';
 
 interface ToolsContextValue {
   tools: ToolDefinition[];
@@ -23,13 +24,15 @@ export const ToolsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const refreshTools = useCallback(async () => {
     const defaults = getAllDefaultTools();
-    if (!user) {
+    if (!user || !user.active) {
       setTools(defaults);
       return;
     }
     setLoading(true);
     try {
-      const loaded = await portalBackend.tools.listAll(defaults);
+      const loaded = isAdmin(user)
+        ? await portalBackend.tools.listAll(defaults)
+        : await portalBackend.tools.listAll(defaults, getAccessibleDepartments(user));
       setTools(loaded);
     } catch (err) {
       console.error('Erro ao carregar catálogo de ferramentas:', err);

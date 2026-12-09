@@ -147,52 +147,63 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/portal_users/$(request.auth.uid)).data;
     }
 
+    // Pure helpers operating on an already-fetched `portal_users/{uid}` map `u`
+    // so callers perform at most ONE `exists()` + ONE `get()` per request,
+    // staying well within Firestore's 1,000-expression evaluation budget.
+    function isActiveUser(u) {
+      return u.get('active', false) == true;
+    }
+
+    function isAdminUser(u) {
+      return isActiveUser(u) && u.get('role', '') == 'admin';
+    }
+
+    function isDirectorUser(u) {
+      return isActiveUser(u) &&
+             (u.get('role', '') == 'admin' ||
+              u.get('serverType', '') == 'diretor');
+    }
+
+    // Assumes caller has already verified `isActiveUser(u)`.
+    // Active admins short-circuit to true (allowing unfiltered cross-department
+    // queries), while non-admins must hold `deptId` in their `departments` list.
+    function userInDepartment(u, deptId) {
+      return u.get('role', '') == 'admin' ||
+             ('departments' in u &&
+              u.departments is list &&
+              deptId in u.departments);
+    }
+
     function isActivePortalUser() {
-      return hasPortalUserDoc() && currentUserData().active == true;
+      return hasPortalUserDoc() && isActiveUser(currentUserData());
     }
 
     function isAdmin() {
-      return isActivePortalUser() && currentUserData().role == 'admin';
+      return hasPortalUserDoc() && isAdminUser(currentUserData());
     }
 
-    function isGestor() {
-      return isActivePortalUser() && currentUserData().role == 'gestor';
+    // Compares two verified strings after trimming and lowercasing, ensuring
+    // both are non-empty (equal to a non-empty string implies both non-empty).
+    function isSameNonEmptyTrimmedLower(a, b) {
+      let ta = a.trim().lower();
+      return ta.size() > 0 && ta == b.trim().lower();
     }
 
-    function isDirector() {
-      return isActivePortalUser() &&
-             (currentUserData().role == 'admin' ||
-              ('serverType' in currentUserData() && currentUserData().serverType == 'diretor'));
-    }
-
-    // Active admins short-circuit to true (allowing unfiltered cross-department
-    // queries), while non-admins must hold `deptId` in their `departments` list.
-    function hasDepartmentAccess(deptId) {
-      return isActivePortalUser() &&
-             (currentUserData().role == 'admin' ||
-              (currentUserData().departments is list &&
-               deptId in currentUserData().departments));
+    function isAssignedByName(assignedName, userName) {
+      return assignedName is string &&
+             userName is string &&
+             isSameNonEmptyTrimmedLower(assignedName, userName);
     }
 
     // Matches tasks assigned directly by UID, or legacy/spreadsheet-imported
     // tasks where `funcionarioId` is absent, null, or empty and `funcionarioNome`
-    // matches the active user's `nome` (trimmed, case-insensitive).
-    function isAssignedToCurrentUser(data) {
-      return isActivePortalUser() &&
-             (
-               ('funcionarioId' in data &&
-                data.funcionarioId == request.auth.uid) ||
-               ((!('funcionarioId' in data) ||
-                 data.funcionarioId == null ||
-                 data.funcionarioId == '') &&
-                'funcionarioNome' in data &&
-                data.funcionarioNome is string &&
-                data.funcionarioNome.trim().size() > 0 &&
-                'nome' in currentUserData() &&
-                currentUserData().nome is string &&
-                currentUserData().nome.trim().size() > 0 &&
-                data.funcionarioNome.trim().lower() == currentUserData().nome.trim().lower())
-             );
+    // matches the active user's `nome` (trimmed, case-insensitive). Uses the
+    // already-fetched `u` map to avoid extra `get()` calls.
+    function isAssignedToUser(res, u) {
+      let fid = res.get('funcionarioId', '');
+      return fid == request.auth.uid ||
+             ((fid == null || fid == '') &&
+              isAssignedByName(res.get('funcionarioNome', null), u.get('nome', null)));
     }
 
     // Prevent an active admin from accidentally demoting or deactivating
@@ -241,9 +252,8 @@ service cloud.firestore {
     }
 
     function isValidOptionalString(data, field, maxLen) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is string && data[field].size() <= maxLen);
+      let v = data.get(field, '');
+      return (v is string && v.size() <= maxLen) || v == null;
     }
 
     function isValidEmail(email) {
@@ -286,15 +296,12 @@ service cloud.firestore {
     }
 
     function isValidOptionalDateYYYYMMDD(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             data[field] == '' ||
-             isValidDateYYYYMMDD(data[field]);
+      let v = data.get(field, '');
+      return v == '' || v == null || isValidDateYYYYMMDD(v);
     }
 
     function isValidIsoDateString(dateStr) {
       return dateStr is string &&
-             dateStr.size() >= 19 &&
              dateStr.size() <= 40 &&
              dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?$');
     }
@@ -314,7 +321,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Domain Enum & Deep Collection Validators
+    // Domain Enum & Short-Circuiting Deep Collection Validators
     // =========================================================================
 
     function isValidDepartmentId(deptId) {
@@ -369,96 +376,78 @@ service cloud.firestore {
              slug.matches('^[a-z0-9][a-z0-9_-]*$');
     }
 
-    // Deep inspection of up to 20 tool slugs/IDs in `disabledTools`.
+    // Chunked short-circuit inspection of up to 20 tool slugs/IDs in
+    // `disabledTools`: empty lists evaluate in 1 check; size N evaluates N checks.
+    function isValidDisabledToolsChunk(tools, n, start) {
+      let i1 = start + 1;
+      let i2 = start + 2;
+      let i3 = start + 3;
+      let i4 = start + 4;
+      return isValidToolIdentifier(tools[start]) &&
+             (n <= i1 || (isValidToolIdentifier(tools[i1]) &&
+             (n <= i2 || (isValidToolIdentifier(tools[i2]) &&
+             (n <= i3 || (isValidToolIdentifier(tools[i3]) &&
+             (n <= i4 || isValidToolIdentifier(tools[i4]))))))));
+    }
+
+    function isValidDisabledToolsElements(tools) {
+      let n = tools.size();
+      return n == 0 ||
+             (n <= 20 &&
+              isValidDisabledToolsChunk(tools, n, 0) &&
+              (n <= 5 || (isValidDisabledToolsChunk(tools, n, 5) &&
+              (n <= 10 || (isValidDisabledToolsChunk(tools, n, 10) &&
+              (n <= 15 || isValidDisabledToolsChunk(tools, n, 15)))))));
+    }
+
     function isValidDisabledToolsList(tools) {
-      return tools is list &&
-             tools.size() <= 20 &&
-             (tools.size() < 1 || isValidToolIdentifier(tools[0])) &&
-             (tools.size() < 2 || isValidToolIdentifier(tools[1])) &&
-             (tools.size() < 3 || isValidToolIdentifier(tools[2])) &&
-             (tools.size() < 4 || isValidToolIdentifier(tools[3])) &&
-             (tools.size() < 5 || isValidToolIdentifier(tools[4])) &&
-             (tools.size() < 6 || isValidToolIdentifier(tools[5])) &&
-             (tools.size() < 7 || isValidToolIdentifier(tools[6])) &&
-             (tools.size() < 8 || isValidToolIdentifier(tools[7])) &&
-             (tools.size() < 9 || isValidToolIdentifier(tools[8])) &&
-             (tools.size() < 10 || isValidToolIdentifier(tools[9])) &&
-             (tools.size() < 11 || isValidToolIdentifier(tools[10])) &&
-             (tools.size() < 12 || isValidToolIdentifier(tools[11])) &&
-             (tools.size() < 13 || isValidToolIdentifier(tools[12])) &&
-             (tools.size() < 14 || isValidToolIdentifier(tools[13])) &&
-             (tools.size() < 15 || isValidToolIdentifier(tools[14])) &&
-             (tools.size() < 16 || isValidToolIdentifier(tools[15])) &&
-             (tools.size() < 17 || isValidToolIdentifier(tools[16])) &&
-             (tools.size() < 18 || isValidToolIdentifier(tools[17])) &&
-             (tools.size() < 19 || isValidToolIdentifier(tools[18])) &&
-             (tools.size() < 20 || isValidToolIdentifier(tools[19]));
+      return tools is list && isValidDisabledToolsElements(tools);
     }
 
-    function isValidCustomFieldKey(k) {
-      return k is string && k.size() >= 1 && k.size() <= 100;
+    // Validates a single `customFields` entry (key 1..100 chars; value string
+    // <= 1000 chars, null, bool, or number). String branch is checked first
+    // since application customFields values are strings.
+    function isValidCustomFieldEntry(k, v) {
+      return k is string &&
+             k.size() >= 1 &&
+             k.size() <= 100 &&
+             ((v is string && v.size() <= 1000) ||
+              v == null ||
+              v is bool ||
+              v is int ||
+              v is float);
     }
 
-    function isValidCustomFieldValue(v) {
-      return v == null ||
-             v is bool ||
-             isNumber(v) ||
-             (v is string && v.size() <= 1000);
+    function isValidCustomFieldEntriesChunk(keys, vals, n, start) {
+      let i1 = start + 1;
+      let i2 = start + 2;
+      let i3 = start + 3;
+      let i4 = start + 4;
+      return isValidCustomFieldEntry(keys[start], vals[start]) &&
+             (n <= i1 || (isValidCustomFieldEntry(keys[i1], vals[i1]) &&
+             (n <= i2 || (isValidCustomFieldEntry(keys[i2], vals[i2]) &&
+             (n <= i3 || (isValidCustomFieldEntry(keys[i3], vals[i3]) &&
+             (n <= i4 || isValidCustomFieldEntry(keys[i4], vals[i4]))))))));
     }
 
-    function isValidCustomFieldKeys(keys) {
-      return (keys.size() < 1 || isValidCustomFieldKey(keys[0])) &&
-             (keys.size() < 2 || isValidCustomFieldKey(keys[1])) &&
-             (keys.size() < 3 || isValidCustomFieldKey(keys[2])) &&
-             (keys.size() < 4 || isValidCustomFieldKey(keys[3])) &&
-             (keys.size() < 5 || isValidCustomFieldKey(keys[4])) &&
-             (keys.size() < 6 || isValidCustomFieldKey(keys[5])) &&
-             (keys.size() < 7 || isValidCustomFieldKey(keys[6])) &&
-             (keys.size() < 8 || isValidCustomFieldKey(keys[7])) &&
-             (keys.size() < 9 || isValidCustomFieldKey(keys[8])) &&
-             (keys.size() < 10 || isValidCustomFieldKey(keys[9])) &&
-             (keys.size() < 11 || isValidCustomFieldKey(keys[10])) &&
-             (keys.size() < 12 || isValidCustomFieldKey(keys[11])) &&
-             (keys.size() < 13 || isValidCustomFieldKey(keys[12])) &&
-             (keys.size() < 14 || isValidCustomFieldKey(keys[13])) &&
-             (keys.size() < 15 || isValidCustomFieldKey(keys[14])) &&
-             (keys.size() < 16 || isValidCustomFieldKey(keys[15])) &&
-             (keys.size() < 17 || isValidCustomFieldKey(keys[16])) &&
-             (keys.size() < 18 || isValidCustomFieldKey(keys[17])) &&
-             (keys.size() < 19 || isValidCustomFieldKey(keys[18])) &&
-             (keys.size() < 20 || isValidCustomFieldKey(keys[19]));
+    function isValidCustomFieldEntries(keys, vals, n) {
+      return isValidCustomFieldEntriesChunk(keys, vals, n, 0) &&
+             (n <= 5 || (isValidCustomFieldEntriesChunk(keys, vals, n, 5) &&
+             (n <= 10 || (isValidCustomFieldEntriesChunk(keys, vals, n, 10) &&
+             (n <= 15 || isValidCustomFieldEntriesChunk(keys, vals, n, 15))))));
     }
 
-    function isValidCustomFieldValues(vals) {
-      return (vals.size() < 1 || isValidCustomFieldValue(vals[0])) &&
-             (vals.size() < 2 || isValidCustomFieldValue(vals[1])) &&
-             (vals.size() < 3 || isValidCustomFieldValue(vals[2])) &&
-             (vals.size() < 4 || isValidCustomFieldValue(vals[3])) &&
-             (vals.size() < 5 || isValidCustomFieldValue(vals[4])) &&
-             (vals.size() < 6 || isValidCustomFieldValue(vals[5])) &&
-             (vals.size() < 7 || isValidCustomFieldValue(vals[6])) &&
-             (vals.size() < 8 || isValidCustomFieldValue(vals[7])) &&
-             (vals.size() < 9 || isValidCustomFieldValue(vals[8])) &&
-             (vals.size() < 10 || isValidCustomFieldValue(vals[9])) &&
-             (vals.size() < 11 || isValidCustomFieldValue(vals[10])) &&
-             (vals.size() < 12 || isValidCustomFieldValue(vals[11])) &&
-             (vals.size() < 13 || isValidCustomFieldValue(vals[12])) &&
-             (vals.size() < 14 || isValidCustomFieldValue(vals[13])) &&
-             (vals.size() < 15 || isValidCustomFieldValue(vals[14])) &&
-             (vals.size() < 16 || isValidCustomFieldValue(vals[15])) &&
-             (vals.size() < 17 || isValidCustomFieldValue(vals[16])) &&
-             (vals.size() < 18 || isValidCustomFieldValue(vals[17])) &&
-             (vals.size() < 19 || isValidCustomFieldValue(vals[18])) &&
-             (vals.size() < 20 || isValidCustomFieldValue(vals[19]));
+    // Short-circuits immediately when `customFields` is empty `{}` (1 check
+    // instead of 40) and inspects only entries 0..n-1 when 1 <= n <= 20.
+    function isValidCustomFieldsMap(cf) {
+      let n = cf.size();
+      return n == 0 ||
+             (n <= 20 && isValidCustomFieldEntries(cf.keys(), cf.values(), n));
     }
 
     function isValidOptionalCustomFields(data) {
-      return !('customFields' in data) ||
-             data.customFields == null ||
-             (data.customFields is map &&
-              data.customFields.size() <= 20 &&
-              isValidCustomFieldKeys(data.customFields.keys()) &&
-              isValidCustomFieldValues(data.customFields.values()));
+      let cf = data.get('customFields', null);
+      return cf == null || (cf is map && isValidCustomFieldsMap(cf));
     }
 
     // =========================================================================
@@ -466,13 +455,14 @@ service cloud.firestore {
     // =========================================================================
 
     function isValidPortalUser(data, userId) {
-      return hasOnlyAllowedFields([
+      let ks = data.keys();
+      return ks.hasOnly([
                'uid', 'nome', 'email', 'matricula', 'cargo',
                'serverType', 'role', 'departments', 'disabledTools', 'active',
                'approvalStatus', 'approvedBy', 'approvedAt',
                'createdAt', 'updatedAt', 'createdBy'
              ]) &&
-             hasRequiredFields([
+             ks.hasAll([
                'uid', 'nome', 'email', 'role', 'departments',
                'disabledTools', 'active', 'createdAt', 'updatedAt'
              ]) &&
@@ -549,15 +539,20 @@ service cloud.firestore {
              isRecentIfTimestamp(request.resource.data.approvedAt);
     }
 
-    function isValidPortalActivity(data) {
-      return hasOnlyAllowedFields([
+    // Full domain validator for `portal_activities` (always runs with
+    // `validateCustomFields == true` on create and whenever `customFields` is
+    // modified on director update; skips redundant deep inspection when
+    // `customFields` is proven unchanged on update).
+    function isValidPortalActivity(data, validateCustomFields) {
+      let ks = data.keys();
+      return ks.hasOnly([
                'departmentId', 'data', 'dataEntrega', 'entreguePor',
                'atividade', 'origem', 'numero',
                'inscricao', 'funcionarioId', 'funcionarioNome', 'status',
                'descricao', 'observacoes', 'customFields',
                'createdAt', 'updatedAt', 'createdBy'
              ]) &&
-             hasRequiredFields([
+             ks.hasAll([
                'departmentId', 'data', 'atividade', 'status',
                'createdAt', 'updatedAt', 'createdBy'
              ]) &&
@@ -574,10 +569,110 @@ service cloud.firestore {
              isValidActivityStatus(data.status) &&
              isValidOptionalString(data, 'descricao', 4000) &&
              isValidOptionalString(data, 'observacoes', 4000) &&
-             isValidOptionalCustomFields(data) &&
+             (!validateCustomFields || isValidOptionalCustomFields(data)) &&
              isValidTimestampOrIsoDate(data.createdAt) &&
              isValidTimestampOrIsoDate(data.updatedAt) &&
              isNonEmptyString(data.createdBy, 128);
+    }
+
+    // Scoped domain validator for non-director staff updates: enforces the full
+    // allowed/required key schema and validates every field in the strict
+    // 5-field staff mutation allowlist (`status`, `dataEntrega`, `entreguePor`,
+    // `observacoes`, `updatedAt`); all other 12 fields are guaranteed unchanged
+    // by `changed.hasOnly(...)` in `canUpdatePortalActivity`.
+    function isValidPortalActivityStaffUpdate(data) {
+      let ks = data.keys();
+      return ks.hasOnly([
+               'departmentId', 'data', 'dataEntrega', 'entreguePor',
+               'atividade', 'origem', 'numero',
+               'inscricao', 'funcionarioId', 'funcionarioNome', 'status',
+               'descricao', 'observacoes', 'customFields',
+               'createdAt', 'updatedAt', 'createdBy'
+             ]) &&
+             ks.hasAll([
+               'departmentId', 'data', 'atividade', 'status',
+               'createdAt', 'updatedAt', 'createdBy'
+             ]) &&
+             isValidActivityStatus(data.status) &&
+             isValidOptionalDateYYYYMMDD(data, 'dataEntrega') &&
+             isValidOptionalString(data, 'entreguePor', 128) &&
+             isValidOptionalString(data, 'observacoes', 4000) &&
+             isValidTimestampOrIsoDate(data.updatedAt);
+    }
+
+    function isValidSelfEntreguePor(req) {
+      let ep = req.get('entreguePor', '');
+      return ep == request.auth.uid || ep == '' || ep == null;
+    }
+
+    function isValidStaffActivityTransition(req, changed) {
+      return (req.status == 'concluida' &&
+              isValidDateYYYYMMDD(req.get('dataEntrega', '')) &&
+              isValidSelfEntreguePor(req)) ||
+             (req.status in ['pendente', 'em_andamento'] &&
+              (!changed.hasAny(['entreguePor']) || isValidSelfEntreguePor(req)));
+    }
+
+    function canReadPortalActivity(u) {
+      return isActiveUser(u) &&
+             (userInDepartment(u, resource.data.departmentId) ||
+              resource.data.funcionarioId == request.auth.uid);
+    }
+
+    function canCreatePortalActivity(u) {
+      let req = request.resource.data;
+      return isDirectorUser(u) &&
+             userInDepartment(u, req.get('departmentId', '')) &&
+             isValidPortalActivity(req, true) &&
+             req.createdBy == request.auth.uid &&
+             isRecentIfTimestamp(req.createdAt) &&
+             isRecentIfTimestamp(req.updatedAt);
+    }
+
+    function canUpdatePortalActivity(u) {
+      let isAdminFlag = u.get('role', '') == 'admin';
+      let isDirectorFlag = isAdminFlag || u.get('serverType', '') == 'diretor';
+      let res = resource.data;
+      let req = request.resource.data;
+      let changed = req.diff(res).affectedKeys();
+      return isActiveUser(u) &&
+             (isAdminFlag || ('departments' in u && u.departments is list && res.departmentId in u.departments)) &&
+             !changed.hasAny(['createdAt', 'createdBy']) &&
+             (
+               isDirectorFlag
+                 ? (isValidPortalActivity(req, changed.hasAny(['customFields'])) &&
+                    (req.departmentId == res.departmentId || isAdminFlag))
+                 : (!isClosedActivityStatus(res.status) &&
+                    isAssignedToUser(res, u) &&
+                    changed.hasOnly(['status', 'dataEntrega', 'entreguePor', 'observacoes', 'updatedAt']) &&
+                    isValidPortalActivityStaffUpdate(req) &&
+                    isValidStaffActivityTransition(req, changed))
+             ) &&
+             isRecentIfTimestamp(req.updatedAt);
+    }
+
+    function canDeletePortalActivity(u) {
+      return isDirectorUser(u) && userInDepartment(u, resource.data.departmentId);
+    }
+
+    // Active admins short-circuit to true (allowing unfiltered collection reads
+    // even if a tool has `departments: []` or omits `departments`). Active
+    // non-admins can read tools whose primary `departmentId` or shared
+    // `departments` list matches their assigned departments. Keeping
+    // `'decater' in resource.data.departments` and
+    // `'degeo' in resource.data.departments` free of extra `in resource.data` /
+    // `is list` guards ensures Firestore's static query analyzer proves both
+    // `where('departmentId', '==', dept)` and
+    // `where('departments', 'array-contains', dept)` queries; checking
+    // `departmentId` first safely short-circuits legacy docs lacking `departments`.
+    function canReadPortalTool(u) {
+      return isActiveUser(u) &&
+             (u.get('role', '') == 'admin' ||
+              ('departments' in u &&
+               u.departments is list &&
+               (resource.data.departmentId in u.departments ||
+                ('decater' in u.departments && 'decater' in resource.data.departments) ||
+                ('degeo' in u.departments && 'degeo' in resource.data.departments))));
     }
 
     function isValidPortalTool(data, toolId) {
@@ -658,81 +753,44 @@ service cloud.firestore {
       // the active user assigned to the activity (enables real-time
       // `where('funcionarioId', '==', auth.uid)` notification listeners without
       // composite index requirements). Admins can also query across departments.
-      allow read: if hasDepartmentAccess(resource.data.departmentId) ||
-                     (isActivePortalUser() && resource.data.funcionarioId == request.auth.uid);
+      allow read: if hasPortalUserDoc() && canReadPortalActivity(currentUserData());
 
       // Only active directors with access to the target department can create
       // activities attributed to themselves.
-      allow create: if isDirector() &&
-                       hasDepartmentAccess(request.resource.data.departmentId) &&
-                       isValidPortalActivity(request.resource.data) &&
-                       request.resource.data.createdBy == request.auth.uid &&
-                       isRecentIfTimestamp(request.resource.data.createdAt) &&
-                       isRecentIfTimestamp(request.resource.data.updatedAt);
+      allow create: if hasPortalUserDoc() && canCreatePortalActivity(currentUserData());
 
       // Active directors with department access can update activities (only
       // admins may move an activity across departments), including opening,
       // finalizing, reopening, or archiving. Non-director staff with department
       // access may update only open activities assigned to themselves
-      // (`isAssignedToCurrentUser(resource.data)` — matching
+      // (`isAssignedToUser(resource.data, u)` — matching
       // `funcionarioId == request.auth.uid`, or `funcionarioNome` trimmed and
       // case-insensitive when `funcionarioId` is absent, null, or empty) and
       // may modify ONLY the strict allowlist `['status', 'dataEntrega',
-      // 'entreguePor', 'observacoes', 'updatedAt']` (all other fields — `data`, `atividade`, `origem`,
-      // `numero`, `inscricao`, `funcionarioId`, `funcionarioNome`, `descricao`,
-      // `customFields`, `departmentId`, `createdAt`, `createdBy` — must remain
-      // unchanged). Staff may keep status open ('pendente' | 'em_andamento')
-      // without attributing `entreguePor` to another user, or deliver/finalize
-      // as 'concluida' with a mandatory valid YYYY-MM-DD `dataEntrega` and
-      // `entreguePor` absent/null/empty/`request.auth.uid` (never 'arquivada',
-      // and once closed cannot reopen or edit). Authorship (`createdBy`,
-      // `createdAt`) is immutable for all roles.
-      allow update: if hasDepartmentAccess(resource.data.departmentId) &&
-                       isValidPortalActivity(request.resource.data) &&
-                       areImmutableFieldsUnchanged(['createdAt', 'createdBy']) &&
-                       isRecentIfTimestamp(request.resource.data.updatedAt) &&
-                       (
-                         (isDirector() &&
-                          (request.resource.data.departmentId == resource.data.departmentId ||
-                           isAdmin())) ||
-                         (!isDirector() &&
-                          !isClosedActivityStatus(resource.data.status) &&
-                          isAssignedToCurrentUser(resource.data) &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                            'status', 'dataEntrega', 'entreguePor', 'observacoes', 'updatedAt'
-                          ]) &&
-                          (
-                            (request.resource.data.status in ['pendente', 'em_andamento'] &&
-                             (areImmutableFieldsUnchanged(['entreguePor']) ||
-                              !('entreguePor' in request.resource.data) ||
-                              request.resource.data.entreguePor == null ||
-                              request.resource.data.entreguePor == '' ||
-                              request.resource.data.entreguePor == request.auth.uid)) ||
-                            (request.resource.data.status == 'concluida' &&
-                             'dataEntrega' in request.resource.data &&
-                             isValidDateYYYYMMDD(request.resource.data.dataEntrega) &&
-                             (!('entreguePor' in request.resource.data) ||
-                              request.resource.data.entreguePor == null ||
-                              request.resource.data.entreguePor == '' ||
-                              request.resource.data.entreguePor == request.auth.uid))
-                          ))
-                       );
+      // 'entreguePor', 'observacoes', 'updatedAt']` (all other fields — `data`,
+      // `atividade`, `origem`, `numero`, `inscricao`, `funcionarioId`,
+      // `funcionarioNome`, `descricao`, `customFields`, `departmentId`,
+      // `createdAt`, `createdBy` — must remain unchanged). Staff may keep
+      // status open ('pendente' | 'em_andamento') without attributing
+      // `entreguePor` to another user, or deliver/finalize as 'concluida' with
+      // a mandatory valid YYYY-MM-DD `dataEntrega` and `entreguePor`
+      // absent/null/empty/`request.auth.uid` (never 'arquivada', and once
+      // closed cannot reopen or edit). Authorship (`createdBy`, `createdAt`)
+      // is immutable for all roles.
+      allow update: if hasPortalUserDoc() && canUpdatePortalActivity(currentUserData());
 
       // Only active directors with access to the activity's department can delete it.
-      allow delete: if isDirector() &&
-                       hasDepartmentAccess(resource.data.departmentId);
+      allow delete: if hasPortalUserDoc() && canDeletePortalActivity(currentUserData());
     }
 
     // =========================================================================
     // Collection 3: portal_tools/{toolId}
     // =========================================================================
     match /portal_tools/{toolId} {
-      // Active users can read tools registered for their assigned departments.
-      allow read: if hasDepartmentAccess(resource.data.departmentId) ||
-                     ('departments' in resource.data &&
-                      resource.data.departments is list &&
-                      (('decater' in resource.data.departments && hasDepartmentAccess('decater')) ||
-                       ('degeo' in resource.data.departments && hasDepartmentAccess('degeo'))));
+      // Active admins can read all tools (unfiltered); active non-admins can
+      // read tools scoped to their assigned departments via `departmentId ==`
+      // or `departments array-contains` queries.
+      allow read: if hasPortalUserDoc() && canReadPortalTool(currentUserData());
 
       // Only active admins can create, update, or remove portal tools.
       allow create: if isAdmin() &&

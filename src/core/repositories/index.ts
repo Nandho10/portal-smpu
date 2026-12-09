@@ -86,7 +86,8 @@ export const portalBackend: PortalBackend = {
     remove: (id) => loadBackend().then((b) => b.activities.remove(id)),
   },
   tools: {
-    listAll: (defaults) => loadBackend().then((b) => b.tools.listAll(defaults)),
+    listAll: (defaults, accessibleDepartments) =>
+      loadBackend().then((b) => b.tools.listAll(defaults, accessibleDepartments)),
     upsert: (tool) => loadBackend().then((b) => b.tools.upsert(tool)),
     toggleEnabled: (toolId, enabled, defaults) =>
       loadBackend().then((b) => b.tools.toggleEnabled(toolId, enabled, defaults)),
