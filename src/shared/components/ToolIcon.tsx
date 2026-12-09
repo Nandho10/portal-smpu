@@ -40,6 +40,8 @@ export interface ToolBrandVisual {
   logoSrc?: string;
   /** True quando o próprio logo já preenche o quadrado arredondado (ex.: Aprova) */
   fullBleed?: boolean;
+  /** True quando o logo vem de um fallback genérico de favicon externo */
+  isExternalFavicon?: boolean;
   /** Usa ícone de pasta estilizado para o Servidor de Arquivos */
   folderStyle?: boolean;
   containerClass: string;
@@ -93,6 +95,15 @@ export function resolveToolBrandVisual(
     };
   }
 
+  if (haystack.includes('1doc')) {
+    return {
+      logoSrc: '/assets/tools/1doc.svg',
+      containerClass:
+        'bg-white border-blue-200/80 group-hover:border-blue-500/60 group-hover:shadow-blue-500/15',
+      accentBarClass: 'from-[#0058DB] via-sky-500 to-cyan-400',
+    };
+  }
+
   if (tool.slug === 'cim' || tool.id === 'decater-cim') {
     return {
       logoSrc: '/assets/branding/brasao-pmi.png',
@@ -115,6 +126,7 @@ export function resolveToolBrandVisual(
   if (hostname) {
     return {
       logoSrc: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=128`,
+      isExternalFavicon: true,
       containerClass:
         'bg-white border-slate-200 group-hover:border-brand-primary/40 group-hover:shadow-blue-500/10',
       accentBarClass: 'from-brand-primary via-brand-cyan to-brand-sky',
@@ -155,6 +167,12 @@ export const ToolBrandBadge: React.FC<ToolBrandBadgeProps> = ({ tool, size = 'lg
           aria-hidden="true"
           loading="lazy"
           decoding="async"
+          onLoad={(e) => {
+            // Google S2 retorna um globo genérico de 16x16 quando o domínio não possui favicon indexado
+            if (visual.isExternalFavicon && e.currentTarget.naturalWidth <= 16) {
+              setImgFailed(true);
+            }
+          }}
           onError={() => setImgFailed(true)}
           className={
             visual.fullBleed
