@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
+import { PortalShell } from '../layout/PortalShell';
 import { useAuth } from './AuthContext';
 import { canAccessDepartment, canManageUsers, isDirector } from './rbac';
 import type { DepartmentId } from '../types';
@@ -62,19 +63,21 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 };
 
 const AccessDeniedView: React.FC<{ reason: string }> = ({ reason }) => (
-  <main id="main-content" tabIndex={-1} className="min-h-[70vh] flex items-center justify-center px-4 py-12 outline-none">
-    <div role="alert" className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center">
-      <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center mx-auto mb-4">
-        <ShieldAlert size={24} aria-hidden="true" />
+  <PortalShell fullBleed>
+    <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center px-4 py-12 outline-none">
+      <div role="alert" className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center">
+        <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center mx-auto mb-4">
+          <ShieldAlert size={24} aria-hidden="true" />
+        </div>
+        <h1 className="text-lg font-bold text-slate-900">Acesso Restrito</h1>
+        <p className="text-sm text-slate-600 mt-2">{reason}</p>
+        <Link
+          to="/"
+          className="inline-flex items-center justify-center min-h-[44px] sm:min-h-[40px] px-5 py-2 mt-6 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-sm font-semibold transition-colors"
+        >
+          Voltar ao Portal
+        </Link>
       </div>
-      <h1 className="text-lg font-bold text-slate-900">Acesso Restrito</h1>
-      <p className="text-sm text-slate-600 mt-2">{reason}</p>
-      <Link
-        to="/"
-        className="inline-flex items-center justify-center min-h-[44px] sm:min-h-[40px] px-5 py-2 mt-6 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-sm font-semibold transition-colors"
-      >
-        Voltar ao Portal
-      </Link>
-    </div>
-  </main>
+    </main>
+  </PortalShell>
 );

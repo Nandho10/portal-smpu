@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { portalBackend } from '../repositories';
 import { getAllDefaultTools } from './departments';
 import { getToolDepartments, type DepartmentId, type ToolDefinition } from '../types';
@@ -80,18 +80,21 @@ export const ToolsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setTools((prev) => prev.filter((t) => t.id !== toolId));
   }, []);
 
+  const value = useMemo<ToolsContextValue>(
+    () => ({
+      tools,
+      loading,
+      refreshTools,
+      getDepartmentTools,
+      upsertTool,
+      toggleTool,
+      removeTool,
+    }),
+    [tools, loading, refreshTools, getDepartmentTools, upsertTool, toggleTool, removeTool]
+  );
+
   return (
-    <ToolsContext.Provider
-      value={{
-        tools,
-        loading,
-        refreshTools,
-        getDepartmentTools,
-        upsertTool,
-        toggleTool,
-        removeTool,
-      }}
-    >
+    <ToolsContext.Provider value={value}>
       {children}
     </ToolsContext.Provider>
   );

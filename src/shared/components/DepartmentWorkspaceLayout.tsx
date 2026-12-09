@@ -84,7 +84,7 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
                   <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
                     {config.name}
                   </h1>
-                  <p className="hidden md:block text-xs text-white/75 truncate">
+                  <p className="hidden md:block text-xs text-white/90 truncate">
                     {config.tagline}
                   </p>
                 </div>

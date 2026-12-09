@@ -21,6 +21,15 @@ interface EmbeddedToolViewProps {
   integrationNote?: string;
 }
 
+const FULLSCREEN_FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
 export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
   tool,
   backPath,
@@ -31,20 +40,59 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!expanded) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    const container = sectionRef.current;
+    const rafId = requestAnimationFrame(() => {
+      if (!container) return;
+      const focusables = Array.from(
+        container.querySelectorAll<HTMLElement>(FULLSCREEN_FOCUSABLE_SELECTOR)
+      ).filter((el) => el.offsetParent !== null);
+      (expandButtonRef.current || focusables[0] || container).focus();
+    });
+
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.stopPropagation();
         setExpanded(false);
         requestAnimationFrame(() => expandButtonRef.current?.focus());
+        return;
+      }
+
+      if (event.key === 'Tab' && container) {
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(FULLSCREEN_FOCUSABLE_SELECTOR)
+        ).filter((el) => el.offsetParent !== null);
+
+        if (focusables.length === 0) {
+          event.preventDefault();
+          container.focus();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (event.shiftKey) {
+          if (!active || active === first || !container.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !container.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     document.addEventListener('keydown', handleKey);
     return () => {
+      cancelAnimationFrame(rafId);
       document.body.style.overflow = prevOverflow;
       document.removeEventListener('keydown', handleKey);
     };
@@ -56,12 +104,14 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
 
   return (
     <section
+      ref={sectionRef}
+      tabIndex={expanded ? -1 : undefined}
       role={expanded ? 'dialog' : undefined}
       aria-modal={expanded || undefined}
       aria-label={expanded ? tool.name : undefined}
       className={
         expanded
-          ? 'fixed inset-0 z-50 bg-surface-page flex flex-col'
+          ? 'fixed inset-0 z-50 bg-surface-page flex flex-col outline-none'
           : 'space-y-4 animate-fade-up'
       }
     >
@@ -175,7 +225,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
             className={
               expanded
                 ? 'w-full flex-1 border-0'
-                : 'w-full h-[65dvh] sm:h-[74vh] min-h-[420px] sm:min-h-[540px] border-0'
+                : 'w-full h-[65dvh] sm:h-[74dvh] min-h-[320px] sm:min-h-[480px] border-0'
             }
             sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-modals"
           />

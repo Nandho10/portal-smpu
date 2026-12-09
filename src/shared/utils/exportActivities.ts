@@ -3,6 +3,7 @@ import {
   type ActivityRecord,
   type ExtraColumnDefinition,
 } from '../../core/types';
+import { getLocalIsoDate } from './date';
 
 function formatDateBr(isoDate: string): string {
   if (!isoDate) return '';
@@ -92,13 +93,13 @@ export function exportActivitiesToCsv(
   });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalIsoDate();
   link.href = url;
   link.download = `controle_atividades_${departmentSigla.toLowerCase()}_${today}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 export async function exportActivitiesToXlsx(
@@ -125,6 +126,6 @@ export async function exportActivitiesToXlsx(
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, sheet, `Atividades ${departmentSigla}`);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalIsoDate();
   XLSX.writeFile(workbook, `controle_atividades_${departmentSigla.toLowerCase()}_${today}.xlsx`);
 }

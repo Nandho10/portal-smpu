@@ -122,6 +122,8 @@
     caret-color: var(--color-brand-primary);
     -webkit-font-smoothing: antialiased;
     margin: 0;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
 
   h1,
@@ -153,13 +155,72 @@
   }
 
   .animate-fade-up {
-    animation: fadeUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: fadeUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .animate-backdrop-in {
+    animation: fadeIn 0.15s ease-out forwards;
+  }
+
+  .animate-modal-in {
+    animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .animate-popover-in {
+    transform-origin: top right;
+    animation: popoverIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .animate-drawer-in {
+    animation: drawerIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  @keyframes fadeIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   @keyframes fadeUp {
     from {
       opacity: 0;
-      transform: translateY(8px);
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes modalIn {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes popoverIn {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes drawerIn {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
     }
     to {
       opacity: 1;
@@ -173,14 +234,58 @@
     scroll-behavior: auto;
   }
 
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-    transition-delay: 0ms !important;
+  /* Preserva transições suaves de cor e opacidade para feedback de estado, removendo apenas deslocamento espacial */
+  @keyframes fadeUp {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes modalIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes popoverIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes drawerIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   .animate-fade-up,
+  .animate-modal-in,
+  .animate-popover-in,
+  .animate-drawer-in {
+    animation-duration: 0.14s;
+  }
+
+  .transition-transform {
+    transition-duration: 0.01ms !important;
+  }
+
+  .motion-no-lift {
+    transform: none !important;
+  }
+
   .animate-pulse {
     animation: none;
   }
@@ -195,8 +300,17 @@
   button:not([data-compact-target]),
   [role="button"]:not([data-compact-target]),
   [role="tab"],
+  nav a,
+  a[data-touch-target],
   select {
     min-height: 44px;
+  }
+
+  .touch-icon-btn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    width: auto !important;
+    height: auto !important;
   }
 
   input[type="checkbox"],
@@ -204,6 +318,12 @@
     width: 1.25rem;
     height: 1.25rem;
   }
+}
+
+/* Previne disparo acidental de gestos horizontais do navegador em tabelas e trilhos roláveis */
+.overflow-x-auto {
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
 }
 
 /* Alto contraste (eMAG / WCAG AAA / Windows High Contrast) */
@@ -235,6 +355,12 @@
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
+}
+
+/* Pula layout/pintura de cards longos fora da tela */
+.cv-auto-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
 }
 
 /* Impressão limpa de planilhas, relatórios e fichas operacionais */

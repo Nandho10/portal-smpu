@@ -1,10 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../auth/AuthContext';
 import { isActivityClosed } from '../auth/rbac';
-import { getFirebaseServices } from '../config/firebase';
 import { portalBackend } from '../repositories';
-import type { ActivityRecord, DepartmentId } from '../types';
+import type { ActivityRecord } from '../types';
 
 export type BrowserNotificationPermission = NotificationPermission | 'unsupported';
 
@@ -85,7 +83,7 @@ function fireNativeDesktopNotification(task: ActivityRecord) {
 }
 
 export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, provider } = useAuth();
+  const { user } = useAuth();
   const [assignedTasks, setAssignedTasks] = useState<ActivityRecord[]>([]);
   const [seenIds, setSeenIds] = useState<Set<string>>(() => new Set());
   const [browserPermission, setBrowserPermission] = useState<BrowserNotificationPermission>(
@@ -170,57 +168,18 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
     [triggerToast, user]
   );
 
-  // Listener em tempo real (Firestore onSnapshot no modo Firebase; polling leve no modo Local)
+  // Listener em tempo real delegado ao backend ativo (lazy-loaded)
   useEffect(() => {
     if (!user || !user.active) return;
 
-    if (provider === 'firebase') {
-      const { db } = getFirebaseServices();
-      const q = query(
-        collection(db, 'portal_activities'),
-        where('funcionarioId', '==', user.uid)
-      );
-
-      const unsubscribe = onSnapshot(
-        q,
-        (snap) => {
-          const list: ActivityRecord[] = snap.docs.map((d) => ({
-            ...(d.data() as Omit<ActivityRecord, 'id'>),
-            id: d.id,
-          }));
-          handleSnapshotTasks(list);
-        },
-        (err) => {
-          console.warn('Listener de notificações de tarefas indisponível:', err.message);
-        }
-      );
-
-      return () => unsubscribe();
-    }
-
-    // Fallback no modo local (demo)
-    let cancelled = false;
-    const pollLocal = async () => {
-      try {
-        const depts: DepartmentId[] =
-          user.role === 'admin' ? ['decater', 'degeo'] : user.departments;
-        const lists = await Promise.all(
-          depts.map((dept) => portalBackend.activities.listByDepartment(dept))
-        );
-        if (cancelled) return;
-        const mine = lists.flat().filter((a) => a.funcionarioId === user.uid);
-        handleSnapshotTasks(mine);
-      } catch {
-        // ignora erro no modo demo
+    return portalBackend.activities.subscribeAssignedTasks(
+      user.uid,
+      handleSnapshotTasks,
+      (err) => {
+        console.warn('Listener de notificações de tarefas indisponível:', err.message);
       }
-    };
-    pollLocal();
-    const interval = window.setInterval(pollLocal, 15000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [handleSnapshotTasks, provider, user]);
+    );
+  }, [handleSnapshotTasks, user]);
 
   const requestBrowserPermission = useCallback(async (): Promise<BrowserNotificationPermission> => {
     if (typeof window === 'undefined' || !('Notification' in window)) {

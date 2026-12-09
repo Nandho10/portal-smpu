@@ -40,6 +40,7 @@ import {
 } from '../../core/types';
 import { ConfirmDialog, Modal } from '../../shared/components/Modal';
 import { ToolBrandBadge } from '../../shared/components/ToolIcon';
+import { parseValidDate } from '../../shared/utils/date';
 import { isSafeToolTarget } from '../../shared/utils/safeUrl';
 
 type AdminTab = 'users' | 'tools';
@@ -129,6 +130,7 @@ export const AdminPage: React.FC = () => {
   const [toolModalOpen, setToolModalOpen] = useState(false);
   const [toolForm, setToolForm] = useState<ToolFormState>(EMPTY_TOOL_FORM);
   const [savingTool, setSavingTool] = useState(false);
+  const [busyToolId, setBusyToolId] = useState<string | null>(null);
   const [confirmDeleteToolId, setConfirmDeleteToolId] = useState<string | null>(null);
   const [toolDeptFilter, setToolDeptFilter] = useState<'all' | DepartmentId>('all');
 
@@ -187,7 +189,7 @@ export const AdminPage: React.FC = () => {
     () =>
       users
         .filter((u) => !u.active && u.approvalStatus === 'pending')
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
     [users]
   );
 
@@ -588,7 +590,7 @@ export const AdminPage: React.FC = () => {
         <div
           role="tablist"
           aria-label="Seções do painel administrativo"
-          className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 pt-2 -mb-px"
+          className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto scroll-px-4 pt-2 -mb-px"
         >
           <button
             type="button"
@@ -599,7 +601,7 @@ export const AdminPage: React.FC = () => {
             aria-controls="admin-panel-users"
             onClick={() => switchTab('users')}
             onKeyDown={(e) => handleAdminTabKeyDown(e, 'users')}
-            className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               activeTab === 'users'
                 ? 'border-brand-primary text-brand-dark bg-blue-50/40'
                 : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -621,7 +623,7 @@ export const AdminPage: React.FC = () => {
             aria-controls="admin-panel-tools"
             onClick={() => switchTab('tools')}
             onKeyDown={(e) => handleAdminTabKeyDown(e, 'tools')}
-            className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               activeTab === 'tools'
                 ? 'border-brand-primary text-brand-dark bg-blue-50/40'
                 : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -652,7 +654,7 @@ export const AdminPage: React.FC = () => {
               type="button"
               onClick={() => setFeedback(null)}
               aria-label="Fechar mensagem"
-              className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
+              className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
             >
               <X size={14} aria-hidden="true" />
             </button>
@@ -759,8 +761,9 @@ export const AdminPage: React.FC = () => {
 
                 <ul className="divide-y divide-amber-200/80 bg-white rounded-xl border border-amber-200 overflow-hidden">
                   {pendingUsers.map((req) => {
-                    const createdLabel = req.createdAt
-                      ? new Date(req.createdAt).toLocaleDateString('pt-BR')
+                    const parsedCreated = parseValidDate(req.createdAt);
+                    const createdLabel = parsedCreated
+                      ? parsedCreated.toLocaleDateString('pt-BR')
                       : '';
                     return (
                       <li
@@ -1217,7 +1220,7 @@ export const AdminPage: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => openEditUser(item)}
-                                    className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 cursor-pointer"
+                                    className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 cursor-pointer"
                                     title="Editar permissões"
                                     aria-label={`Editar ${item.nome}`}
                                   >
@@ -1229,7 +1232,7 @@ export const AdminPage: React.FC = () => {
                                         type="button"
                                         disabled={busyUserUid === item.uid}
                                         onClick={() => handleToggleActive(item)}
-                                        className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
+                                        className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
                                         title={item.active ? 'Desativar conta' : 'Reativar conta'}
                                         aria-label={
                                           item.active
@@ -1242,7 +1245,7 @@ export const AdminPage: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={() => setConfirmDeleteUid(item.uid)}
-                                        className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                        className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
                                         title="Excluir servidor"
                                         aria-label={`Excluir ${item.nome}`}
                                       >
@@ -1288,7 +1291,7 @@ export const AdminPage: React.FC = () => {
                   aria-label="Filtrar ferramentas por departamento"
                   value={toolDeptFilter}
                   onChange={(e) => setToolDeptFilter(e.target.value as 'all' | DepartmentId)}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-700"
                 >
                   <option value="all">Todos os departamentos</option>
                   <option value="decater">Habilitadas no DECATER</option>
@@ -1311,8 +1314,10 @@ export const AdminPage: React.FC = () => {
                 return (
                 <div
                   key={tool.id}
-                  className={`group bg-white rounded-2xl border p-5 shadow-xs transition-all duration-300 hover:shadow-md ${
-                    tool.enabled ? 'border-slate-200' : 'border-slate-200 opacity-65'
+                  className={`group rounded-2xl border p-5 shadow-xs transition-[box-shadow,border-color,background-color] duration-300 hover:shadow-md ${
+                    tool.enabled
+                      ? 'bg-white border-slate-200'
+                      : 'bg-slate-50/85 border-slate-300/80'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -1356,7 +1361,7 @@ export const AdminPage: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <div className={`flex items-center gap-1.5 ${!tool.enabled ? 'opacity-55' : ''}`}>
+                    <div className="flex items-center gap-1.5">
                       {(
                         [
                           ['decater', 'DECATER'],
@@ -1368,6 +1373,7 @@ export const AdminPage: React.FC = () => {
                           <button
                             key={deptId}
                             type="button"
+                            aria-pressed={isDeptEnabled}
                             onClick={() => handleToggleToolDepartment(tool, deptId)}
                             title={
                               !tool.enabled
@@ -1399,14 +1405,25 @@ export const AdminPage: React.FC = () => {
                   <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
                     <button
                       type="button"
+                      disabled={busyToolId === tool.id}
                       onClick={async () => {
-                        await toggleTool(tool.id, !tool.enabled);
-                        showToast(
-                          'success',
-                          `Ferramenta "${tool.shortName}" ${!tool.enabled ? 'ativada' : 'desativada'}.`
-                        );
+                        setBusyToolId(tool.id);
+                        try {
+                          await toggleTool(tool.id, !tool.enabled);
+                          showToast(
+                            'success',
+                            `Ferramenta "${tool.shortName}" ${!tool.enabled ? 'ativada' : 'desativada'}.`
+                          );
+                        } catch (err) {
+                          showToast(
+                            'error',
+                            err instanceof Error ? err.message : 'Erro ao alterar status da ferramenta.'
+                          );
+                        } finally {
+                          setBusyToolId(null);
+                        }
                       }}
-                      className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer"
                     >
                       <Power size={13} aria-hidden="true" />
                       <span>{tool.enabled ? 'Desativar' : 'Ativar'}</span>
@@ -1415,8 +1432,9 @@ export const AdminPage: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        disabled={busyToolId === tool.id}
                         onClick={() => openEditTool(tool)}
-                        className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-brand-dark text-xs font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-brand-dark text-xs font-bold cursor-pointer"
                       >
                         <Pencil size={13} aria-hidden="true" />
                         <span>Editar / URL</span>
@@ -1426,12 +1444,23 @@ export const AdminPage: React.FC = () => {
                         (confirmDeleteToolId === tool.id ? (
                           <button
                             type="button"
+                            disabled={busyToolId === tool.id}
                             onClick={async () => {
-                              await removeTool(tool.id);
-                              setConfirmDeleteToolId(null);
-                              showToast('success', 'Ferramenta removida.');
+                              setBusyToolId(tool.id);
+                              try {
+                                await removeTool(tool.id);
+                                setConfirmDeleteToolId(null);
+                                showToast('success', 'Ferramenta removida.');
+                              } catch (err) {
+                                showToast(
+                                  'error',
+                                  err instanceof Error ? err.message : 'Erro ao remover ferramenta.'
+                                );
+                              } finally {
+                                setBusyToolId(null);
+                              }
                             }}
-                            className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer"
+                            className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-600 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                           >
                             Confirmar Exclusão
                           </button>
@@ -1439,10 +1468,10 @@ export const AdminPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteToolId(tool.id)}
-                            className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                            className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
                             aria-label={`Excluir ferramenta ${tool.name}`}
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         ))}
                     </div>
@@ -1791,7 +1820,7 @@ export const AdminPage: React.FC = () => {
               placeholder="ex: cim, geoportal"
               value={toolForm.slug}
               onChange={(e) => setToolForm((p) => ({ ...p, slug: e.target.value }))}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-sm font-mono placeholder:text-slate-500"
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 text-base sm:text-sm font-mono placeholder:text-slate-500"
             />
           </div>
 
@@ -1808,7 +1837,7 @@ export const AdminPage: React.FC = () => {
               required
               value={toolForm.name}
               onChange={(e) => setToolForm((p) => ({ ...p, name: e.target.value }))}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
             />
           </div>
 
@@ -1824,7 +1853,7 @@ export const AdminPage: React.FC = () => {
               rows={2}
               value={toolForm.description}
               onChange={(e) => setToolForm((p) => ({ ...p, description: e.target.value }))}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
             />
           </div>
 
@@ -1845,7 +1874,7 @@ export const AdminPage: React.FC = () => {
                     integrationMode: e.target.value as ToolIntegrationMode,
                   }))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold"
               >
                 <option value="embed">Embutido no Portal (iframe)</option>
                 <option value="external">Link Externo (nova aba)</option>
@@ -1866,7 +1895,7 @@ export const AdminPage: React.FC = () => {
                 onChange={(e) =>
                   setToolForm((p) => ({ ...p, iconName: e.target.value as ToolIconName }))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold"
               >
                 <option value="clipboard">Prancheta (Cadastro/CIM)</option>
                 <option value="map">Mapa (WebGIS)</option>
@@ -1892,7 +1921,7 @@ export const AdminPage: React.FC = () => {
               placeholder="https://geoportal.itaquaquecetuba.sp.gov.br"
               value={toolForm.routeOrUrl}
               onChange={(e) => setToolForm((p) => ({ ...p, routeOrUrl: e.target.value }))}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono placeholder:text-slate-500"
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-mono placeholder:text-slate-500"
             />
           </div>
         </div>

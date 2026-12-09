@@ -87,6 +87,12 @@ const Admin = () => {
       return;
     }
 
+    if (file.size === 0) {
+      setMessage('O arquivo CSV selecionado está vazio.');
+      setError(true);
+      return;
+    }
+
     if (file.size > MAX_BAIRROS_CSV_BYTES) {
       setMessage('O arquivo CSV excede o limite de 10 MB.');
       setError(true);
@@ -308,14 +314,22 @@ const Admin = () => {
         pdf.addImage(imgData, 'PNG', 5, 7, 200, 283);
       }
 
+      const fileName =
+        docs.length === 1
+          ? `${docs[0].icFolha || '00000'}-${docs[0].icParam || '00'}-${docs[0].icQuadra || '00'}-${docs[0].icLoteCTM || '0000'}-${docs[0].icBloco || '00'}-${docs[0].icEconomia || '000'}.pdf`
+          : `Censos_Selecionados_(${docs.length}).pdf`;
+
       if (action === 'print') {
         pdf.autoPrint();
-        window.open(pdf.output('bloburl'), '_blank');
+        const printWin = window.open(pdf.output('bloburl'), '_blank');
+        if (!printWin) {
+          pdf.save(fileName);
+          showPageFeedback(
+            'error',
+            'O navegador bloqueou a aba de impressão. O PDF foi baixado para você imprimir manualmente.'
+          );
+        }
       } else {
-        const fileName =
-          docs.length === 1
-            ? `${docs[0].icFolha || '00000'}-${docs[0].icParam || '00'}-${docs[0].icQuadra || '00'}-${docs[0].icLoteCTM || '0000'}-${docs[0].icBloco || '00'}-${docs[0].icEconomia || '000'}.pdf`
-            : `Censos_Selecionados_(${docs.length}).pdf`;
         pdf.save(fileName);
       }
     } catch (err) {
@@ -439,7 +453,7 @@ const Admin = () => {
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
       console.error('Erro ao baixar backup:', err);
       showPageFeedback('error', 'Erro ao gerar arquivo de backup.');
@@ -522,9 +536,8 @@ const Admin = () => {
           bVal = b.dataLevantamentoInput || '0000-00-00';
         }
 
-        if (aVal < bVal) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
+        const cmp = aVal.localeCompare(bVal, 'pt-BR', { numeric: true });
+        return sortConfig.direction === 'asc' ? cmp : -cmp;
       });
     }
 
@@ -565,7 +578,7 @@ const Admin = () => {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
       console.error('Erro ao exportar CSV do CIM:', err);
       showPageFeedback('error', 'Não foi possível gerar o arquivo CSV. Tente novamente.');
@@ -602,7 +615,7 @@ const Admin = () => {
                   type="button"
                   onClick={() => setPageFeedback(null)}
                   aria-label="Fechar aviso"
-                  className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
+                  className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
                 >
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -647,14 +660,14 @@ const Admin = () => {
                   <button
                     onClick={downloadBackup}
                     type="button"
-                    className="min-h-[36px] bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
                   >
                     Baixar Backup
                   </button>
                   <button
                     onClick={() => setConfirmAction('purgeOld')}
                     type="button"
-                    className="min-h-[36px] bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
                   >
                     Excluir Antigos
                   </button>
@@ -686,7 +699,7 @@ const Admin = () => {
                     onClick={() => fetchCensos(true)}
                     aria-label="Atualizar lista de cadastros"
                     title="Atualizar Lista"
-                    className="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 p-2 rounded-lg shadow-xs transition inline-flex items-center justify-center cursor-pointer"
+                    className="touch-icon-btn min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 p-2 rounded-lg shadow-xs transition inline-flex items-center justify-center cursor-pointer"
                   >
                     <RefreshCw size={16} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
                   </button>
@@ -740,7 +753,7 @@ const Admin = () => {
                     }}
                     aria-label="Editar cadastro(s) selecionado(s)"
                     title="Editar Selecionado(s)"
-                    className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                    className={`touch-icon-btn min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
                       selectedIds.length === 0
                         ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
                         : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
@@ -755,7 +768,7 @@ const Admin = () => {
                     onClick={handlePrintSelected}
                     aria-label="Imprimir FAC selecionada(s) em PDF"
                     title="Imprimir FAC (PDF)"
-                    className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                    className={`touch-icon-btn min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
                       selectedIds.length === 0 || isPdfProcessing
                         ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
                         : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
@@ -770,7 +783,7 @@ const Admin = () => {
                     onClick={handleDownloadSelected}
                     aria-label="Baixar FAC selecionada(s) em PDF"
                     title="Baixar FAC (PDF)"
-                    className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                    className={`touch-icon-btn min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
                       selectedIds.length === 0 || isPdfProcessing
                         ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
                         : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
@@ -786,7 +799,7 @@ const Admin = () => {
                       onClick={() => setConfirmAction('deleteSelected')}
                       aria-label="Excluir cadastro(s) selecionado(s)"
                       title="Excluir Selecionado(s)"
-                      className={`min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
+                      className={`touch-icon-btn min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
                         selectedIds.length === 0 || loading
                           ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
                           : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 cursor-pointer'
@@ -910,13 +923,13 @@ const Admin = () => {
                         return (
                           <li
                             key={censo.id}
-                            className={`p-4 space-y-2.5 transition-colors ${
+                            className={`cv-auto-card p-4 space-y-2.5 transition-colors ${
                               isChecked ? 'bg-blue-50/60' : 'bg-white'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex items-start gap-2.5 min-w-0">
-                                <label className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] -ml-1.5 -mt-1 cursor-pointer shrink-0">
+                                <label className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -ml-2 -mt-1.5 cursor-pointer shrink-0">
                                   <input
                                     type="checkbox"
                                     aria-label={`Selecionar inscrição ${inscricaoCadastral}`}
@@ -1107,7 +1120,7 @@ const Admin = () => {
                     disabled={currentPage === 1}
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                     aria-label="Página anterior"
-                    className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ChevronLeft size={15} aria-hidden="true" />
                   </button>
@@ -1124,7 +1137,7 @@ const Admin = () => {
                           onClick={() => setCurrentPage(p)}
                           aria-label={`Ir para página ${p}`}
                           aria-current={currentPage === p ? 'page' : undefined}
-                          className={`min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 border rounded-md shadow-2xs tabular-nums cursor-pointer ${
+                          className={`touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 border rounded-md shadow-2xs tabular-nums cursor-pointer ${
                             currentPage === p
                               ? 'bg-brand-dark text-white border-brand-dark'
                               : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -1140,7 +1153,7 @@ const Admin = () => {
                     disabled={currentPage === totalPages}
                     onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                     aria-label="Próxima página"
-                    className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ChevronRight size={15} aria-hidden="true" />
                   </button>
@@ -1165,7 +1178,7 @@ const Admin = () => {
                     <span className="text-slate-600">por página</span>
                   </div>
                   <div className="h-4 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
-                  <span className="tabular-nums">
+                  <span aria-live="polite" className="tabular-nums">
                     Total de registros: <strong>{filteredCensos.length}</strong>
                   </span>
                 </div>
@@ -1189,7 +1202,7 @@ const Admin = () => {
               type="button"
               disabled={loading}
               onClick={closeUploadModal}
-              className="min-h-[38px] px-4 py-2 border border-slate-300 rounded-xl bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition cursor-pointer"
+              className="min-h-[44px] sm:min-h-[38px] px-4 py-2 border border-slate-300 rounded-xl bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition cursor-pointer"
             >
               Cancelar
             </button>
@@ -1197,7 +1210,7 @@ const Admin = () => {
               type="button"
               onClick={processCSV}
               disabled={loading || !file}
-              className={`min-h-[38px] py-2 px-4 rounded-xl font-bold text-xs transition-colors inline-flex items-center justify-center gap-2 ${
+              className={`min-h-[44px] sm:min-h-[38px] py-2 px-4 rounded-xl font-bold text-xs transition-colors inline-flex items-center justify-center gap-2 ${
                 loading || !file
                   ? 'bg-slate-200 text-slate-600 cursor-not-allowed'
                   : 'bg-brand-dark text-white hover:bg-brand-darker shadow-xs cursor-pointer'
@@ -1281,7 +1294,10 @@ const Admin = () => {
 
       {/* Hidden PdfTemplate wrapper for generating PDFs */}
       {pdfData && (
-        <div className="fixed left-[-9999px] top-0 pointer-events-none opacity-0 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="fixed left-[-9999px] top-0 pointer-events-none opacity-0 overflow-hidden"
+        >
           <PdfTemplate data={pdfData} />
         </div>
       )}

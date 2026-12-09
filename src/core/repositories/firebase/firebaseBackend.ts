@@ -347,6 +347,27 @@ export const firebaseBackend: PortalBackend = {
       );
     },
 
+    subscribeAssignedTasks(uid: string, onData, onError) {
+      const { db } = getFirebaseServices();
+      const q = query(
+        collection(db, COLLECTIONS.activities),
+        where('funcionarioId', '==', uid)
+      );
+      return onSnapshot(
+        q,
+        (snap) => {
+          const list: ActivityRecord[] = snap.docs.map((d) => ({
+            ...(d.data() as Omit<ActivityRecord, 'id'>),
+            id: d.id,
+          }));
+          onData(list);
+        },
+        (err) => {
+          onError?.(err);
+        }
+      );
+    },
+
     async countByDepartment(departmentId: DepartmentId) {
       const { db } = getFirebaseServices();
       const q = query(

@@ -15,30 +15,42 @@ function loadBackend(): Promise<PortalBackend> {
   return backendPromise;
 }
 
+function createLazySubscription(
+  subscribeFn: (backend: PortalBackend) => () => void,
+  onError?: (err: unknown) => void
+): () => void {
+  let unsubscribed = false;
+  let innerUnsub: (() => void) | null = null;
+
+  loadBackend()
+    .then((b) => {
+      if (unsubscribed) return;
+      innerUnsub = subscribeFn(b);
+    })
+    .catch((err) => {
+      if (!unsubscribed) onError?.(err);
+    });
+
+  return () => {
+    unsubscribed = true;
+    innerUnsub?.();
+  };
+}
+
 export const portalBackend: PortalBackend = {
   provider: activeProvider,
   auth: {
     getCurrentUser: () => loadBackend().then((b) => b.auth.getCurrentUser()),
-    onAuthStateChange: (callback) => {
-      let unsubscribed = false;
-      let innerUnsub: (() => void) | null = null;
-
-      loadBackend()
-        .then((b) => {
-          if (unsubscribed) return;
-          innerUnsub = b.auth.onAuthStateChange(callback);
-        })
-        .catch((err) => {
+    onAuthStateChange: (callback) =>
+      createLazySubscription(
+        (b) => b.auth.onAuthStateChange(callback),
+        (err) => {
           console.error('Erro ao inicializar provedor de autenticação:', err);
-          if (!unsubscribed) callback(null);
-        });
-
-      return () => {
-        unsubscribed = true;
-        innerUnsub?.();
-      };
-    },
-    signIn: (email, password) => loadBackend().then((b) => b.auth.signIn(email, password)),
+          callback(null);
+        }
+      ),
+    signIn: (email, password, rememberMe = true) =>
+      loadBackend().then((b) => b.auth.signIn(email, password, rememberMe)),
     register: (input) => loadBackend().then((b) => b.auth.register(input)),
     signOut: () => loadBackend().then((b) => b.auth.signOut()),
     sendPasswordReset: (email) => loadBackend().then((b) => b.auth.sendPasswordReset(email)),
@@ -55,27 +67,22 @@ export const portalBackend: PortalBackend = {
   activities: {
     listByDepartment: (departmentId) =>
       loadBackend().then((b) => b.activities.listByDepartment(departmentId)),
-    subscribeByDepartment: (departmentId, onData, onError) => {
-      let unsubscribed = false;
-      let innerUnsub: (() => void) | null = null;
-
-      loadBackend()
-        .then((b) => {
-          if (unsubscribed) return;
-          innerUnsub = b.activities.subscribeByDepartment(departmentId, onData, onError);
-        })
-        .catch((err) => {
+    subscribeByDepartment: (departmentId, onData, onError) =>
+      createLazySubscription(
+        (b) => b.activities.subscribeByDepartment(departmentId, onData, onError),
+        (err) => {
           console.error('Erro ao iniciar sincronização de atividades:', err);
-          if (!unsubscribed) {
-            onError?.(err instanceof Error ? err : new Error('Erro ao sincronizar atividades.'));
-          }
-        });
-
-      return () => {
-        unsubscribed = true;
-        innerUnsub?.();
-      };
-    },
+          onError?.(err instanceof Error ? err : new Error('Erro ao sincronizar atividades.'));
+        }
+      ),
+    subscribeAssignedTasks: (uid, onData, onError) =>
+      createLazySubscription(
+        (b) => b.activities.subscribeAssignedTasks(uid, onData, onError),
+        (err) => {
+          console.error('Erro ao iniciar sincronização de tarefas atribuídas:', err);
+          onError?.(err instanceof Error ? err : new Error('Erro ao sincronizar tarefas atribuídas.'));
+        }
+      ),
     countByDepartment: (departmentId) =>
       loadBackend().then((b) => b.activities.countByDepartment(departmentId)),
     create: (input, actorUid) => loadBackend().then((b) => b.activities.create(input, actorUid)),

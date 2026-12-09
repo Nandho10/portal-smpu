@@ -4,6 +4,7 @@ import type {
   DepartmentId,
   ExtraColumnDefinition,
 } from '../../core/types';
+import { getLocalIsoDate } from './date';
 
 const MAX_IMPORT_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
 const MAX_IMPORT_ROWS = 5000;
@@ -39,7 +40,7 @@ function parseStatus(raw: string): ActivityStatus {
 }
 
 function parseDateToIso(value: unknown): string {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalIsoDate();
   if (value === null || value === undefined || value === '') return today;
 
   // Número serial do Excel (dias desde 1899-12-30)
@@ -52,7 +53,7 @@ function parseDateToIso(value: unknown): string {
   }
 
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toISOString().slice(0, 10);
+    return getLocalIsoDate(value);
   }
 
   const str = String(value).trim();
@@ -114,6 +115,10 @@ export async function parseActivitiesFile(
   extraColumns: ExtraColumnDefinition[] = [],
   departmentUsers: Array<{ uid: string; nome: string }> = []
 ): Promise<ParsedImportResult> {
+  if (file.size === 0) {
+    throw new Error('O arquivo selecionado está vazio.');
+  }
+
   if (file.size > MAX_IMPORT_FILE_BYTES) {
     throw new Error('O arquivo excede o limite de 15 MB. Divida a planilha em partes menores.');
   }

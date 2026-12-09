@@ -167,7 +167,20 @@ function loadShortcuts(): FolderShortcut[] {
     const raw = localStorage.getItem(STORAGE_SHORTCUTS_KEY);
     if (!raw) return DEFAULT_SHORTCUTS;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    if (Array.isArray(parsed)) {
+      const valid = parsed.filter(
+        (item): item is FolderShortcut =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof item.id === 'string' &&
+              typeof item.label === 'string' &&
+              typeof item.subpath === 'string' &&
+              typeof item.description === 'string'
+          )
+      );
+      if (valid.length > 0) return valid;
+    }
   } catch {
     // ignora erro de localStorage
   }
@@ -197,6 +210,7 @@ export const FileExplorerPage: React.FC = () => {
   const [newLabel, setNewLabel] = useState('');
   const [newSubpath, setNewSubpath] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const [shortcutError, setShortcutError] = useState('');
 
   const persistShortcuts = (next: FolderShortcut[]) => {
     setShortcuts(next);
@@ -234,11 +248,32 @@ export const FileExplorerPage: React.FC = () => {
 
   const handleAddShortcut = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newLabel.trim()) return;
+    setShortcutError('');
+    const label = newLabel.trim();
+    const subpath = newSubpath.trim();
+    if (!label) {
+      setShortcutError('Informe o nome da pasta.');
+      return;
+    }
+    if (!subpath) {
+      setShortcutError('Informe o nome da subpasta.');
+      return;
+    }
+    if (
+      subpath.includes('..') ||
+      subpath.includes(':') ||
+      subpath.startsWith('\\\\') ||
+      /[&|;<>`$"'`\r\n]/.test(subpath)
+    ) {
+      setShortcutError(
+        'Subpasta inválida. Informe apenas o caminho relativo sem "..", ":" ou caracteres especiais.'
+      );
+      return;
+    }
     const item: FolderShortcut = {
       id: `custom-${Date.now()}`,
-      label: newLabel.trim(),
-      subpath: newSubpath.trim(),
+      label,
+      subpath,
       description: newDesc.trim() || 'Pasta compartilhada do setor.',
       custom: true,
     };
@@ -246,6 +281,7 @@ export const FileExplorerPage: React.FC = () => {
     setNewLabel('');
     setNewSubpath('');
     setNewDesc('');
+    setShortcutError('');
     setAddModalOpen(false);
   };
 
@@ -296,7 +332,10 @@ export const FileExplorerPage: React.FC = () => {
           {userIsAdmin && (
             <button
               type="button"
-              onClick={() => setAddModalOpen(true)}
+              onClick={() => {
+                setShortcutError('');
+                setAddModalOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
             >
               <FolderPlus size={14} aria-hidden="true" />
@@ -375,7 +414,8 @@ export const FileExplorerPage: React.FC = () => {
 
               <a
                 href={protocolHref}
-                className="w-full inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+                data-touch-target="true"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
               >
                 <FolderOpen size={16} aria-hidden="true" />
                 <span>Abrir Pasta</span>
@@ -544,6 +584,14 @@ export const FileExplorerPage: React.FC = () => {
         }
       >
         <div className="space-y-3.5">
+          {shortcutError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold"
+            >
+              {shortcutError}
+            </div>
+          )}
           <div>
             <label
               htmlFor="sc-label"
@@ -555,10 +603,14 @@ export const FileExplorerPage: React.FC = () => {
               id="sc-label"
               type="text"
               required
+              maxLength={80}
               placeholder="Ex.: Loteamentos 2026"
               value={newLabel}
-              onChange={(e) => setNewLabel(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              onChange={(e) => {
+                setNewLabel(e.target.value);
+                if (shortcutError) setShortcutError('');
+              }}
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
             />
           </div>
 
@@ -573,10 +625,14 @@ export const FileExplorerPage: React.FC = () => {
               id="sc-subpath"
               type="text"
               required
+              maxLength={180}
               placeholder="Ex.: pl cartolina\2026"
               value={newSubpath}
-              onChange={(e) => setNewSubpath(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+              onChange={(e) => {
+                setNewSubpath(e.target.value);
+                if (shortcutError) setShortcutError('');
+              }}
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-mono"
             />
           </div>
 
@@ -590,10 +646,11 @@ export const FileExplorerPage: React.FC = () => {
             <input
               id="sc-desc"
               type="text"
+              maxLength={160}
               placeholder="Ex.: Plantas atualizadas do município"
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
             />
           </div>
         </div>

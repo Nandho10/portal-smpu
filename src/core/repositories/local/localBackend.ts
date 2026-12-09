@@ -77,6 +77,36 @@ function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function subscribeLocalActivities(
+  select: (records: ActivityRecord[]) => ActivityRecord[],
+  onData: (records: ActivityRecord[]) => void,
+  intervalMs: number
+): () => void {
+  const emit = () => {
+    onData(select(ensureActivities()));
+  };
+
+  emit();
+
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  const handleLocalChange = () => emit();
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === KEYS.activities) emit();
+  };
+  window.addEventListener(ACTIVITIES_EVENT, handleLocalChange);
+  window.addEventListener('storage', handleStorage);
+  const timer = window.setInterval(emit, intervalMs);
+
+  return () => {
+    window.removeEventListener(ACTIVITIES_EVENT, handleLocalChange);
+    window.removeEventListener('storage', handleStorage);
+    window.clearInterval(timer);
+  };
+}
+
 export const localBackend: PortalBackend = {
   provider: 'local',
 
@@ -191,7 +221,8 @@ export const localBackend: PortalBackend = {
     },
 
     async changePassword(currentPassword: string, newPassword: string) {
-      const uid = localStorage.getItem(KEYS.sessionUid);
+      const uid =
+        sessionStorage.getItem(KEYS.sessionUid) || localStorage.getItem(KEYS.sessionUid);
       if (!uid) throw new Error('Sessão expirada. Faça login novamente.');
       if (newPassword.length < 6) {
         throw new Error('A nova senha deve possuir no mínimo 6 caracteres.');
@@ -291,7 +322,8 @@ export const localBackend: PortalBackend = {
       writeJson(KEYS.users, users);
 
       // Se o usuário atualizado for o usuário logado, atualiza a sessão ao vivo
-      const activeUid = localStorage.getItem(KEYS.sessionUid);
+      const activeUid =
+        sessionStorage.getItem(KEYS.sessionUid) || localStorage.getItem(KEYS.sessionUid);
       if (activeUid === uid) {
         emitAuthChange(updated.active ? stripPassword(updated) : null);
       }
@@ -317,35 +349,25 @@ export const localBackend: PortalBackend = {
     },
 
     subscribeByDepartment(departmentId: DepartmentId, onData) {
-      const emit = () => {
-        const list = ensureActivities()
-          .filter((a) => a.departmentId === departmentId)
-          .sort((a, b) => {
-            if (a.data !== b.data) return b.data.localeCompare(a.data);
-            return (b.createdAt || '').localeCompare(a.createdAt || '');
-          });
-        onData(list);
-      };
+      return subscribeLocalActivities(
+        (all) =>
+          all
+            .filter((a) => a.departmentId === departmentId)
+            .sort((a, b) => {
+              if (a.data !== b.data) return b.data.localeCompare(a.data);
+              return (b.createdAt || '').localeCompare(a.createdAt || '');
+            }),
+        onData,
+        10000
+      );
+    },
 
-      emit();
-
-      if (typeof window === 'undefined') {
-        return () => {};
-      }
-
-      const handleLocalChange = () => emit();
-      const handleStorage = (e: StorageEvent) => {
-        if (e.key === KEYS.activities) emit();
-      };
-      window.addEventListener(ACTIVITIES_EVENT, handleLocalChange);
-      window.addEventListener('storage', handleStorage);
-      const timer = window.setInterval(emit, 10000);
-
-      return () => {
-        window.removeEventListener(ACTIVITIES_EVENT, handleLocalChange);
-        window.removeEventListener('storage', handleStorage);
-        window.clearInterval(timer);
-      };
+    subscribeAssignedTasks(uid: string, onData) {
+      return subscribeLocalActivities(
+        (all) => all.filter((a) => a.funcionarioId === uid),
+        onData,
+        15000
+      );
     },
 
     async countByDepartment(departmentId: DepartmentId) {

@@ -123,7 +123,7 @@ export const CimDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => loadCensos(true)}
-            className="mt-1 inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+            className="mt-1 inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
           >
             <RefreshCw size={14} aria-hidden="true" />
             <span>Tentar novamente</span>
@@ -141,7 +141,7 @@ export const CimDashboardPage: React.FC = () => {
                   Total de Cadastros
                 </p>
                 <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
-                  {metrics.total}
+                  {metrics.total.toLocaleString('pt-BR')}
                 </p>
               </div>
             </div>
@@ -155,7 +155,7 @@ export const CimDashboardPage: React.FC = () => {
                   Últimos 7 Dias
                 </p>
                 <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
-                  {metrics.last7Days}
+                  {metrics.last7Days.toLocaleString('pt-BR')}
                 </p>
               </div>
             </div>
@@ -169,7 +169,7 @@ export const CimDashboardPage: React.FC = () => {
                   Agentes Ativos
                 </p>
                 <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
-                  {metrics.totalUsers}
+                  {metrics.totalUsers.toLocaleString('pt-BR')}
                 </p>
               </div>
             </div>
@@ -183,7 +183,7 @@ export const CimDashboardPage: React.FC = () => {
                   Bairros Mapeados
                 </p>
                 <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
-                  {metrics.totalBairros}
+                  {metrics.totalBairros.toLocaleString('pt-BR')}
                 </p>
               </div>
             </div>
@@ -211,7 +211,7 @@ export const CimDashboardPage: React.FC = () => {
                           </span>
                         </div>
                         <span className="font-bold text-slate-900 bg-slate-100 px-3 py-1 rounded-full text-sm shrink-0 tabular-nums">
-                          {count}
+                          {count.toLocaleString('pt-BR')}
                         </span>
                       </li>
                     ))}
@@ -243,7 +243,7 @@ export const CimDashboardPage: React.FC = () => {
                           </span>
                         </div>
                         <span className="font-bold text-slate-900 bg-slate-100 px-3 py-1 rounded-full text-sm shrink-0 tabular-nums">
-                          {count}
+                          {count.toLocaleString('pt-BR')}
                         </span>
                       </li>
                     ))}

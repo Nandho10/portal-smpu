@@ -35,6 +35,11 @@ export interface ActivityRepository {
     onData: (records: ActivityRecord[]) => void,
     onError?: (error: Error) => void
   ): () => void;
+  subscribeAssignedTasks(
+    uid: string,
+    onData: (records: ActivityRecord[]) => void,
+    onError?: (error: Error) => void
+  ): () => void;
   countByDepartment(departmentId: DepartmentId): Promise<number>;
   create(input: ActivityInput, actorUid: string): Promise<ActivityRecord>;
   createBatch(inputs: ActivityInput[], actorUid: string): Promise<ActivityRecord[]>;

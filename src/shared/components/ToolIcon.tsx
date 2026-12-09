@@ -40,32 +40,16 @@ export interface ToolBrandVisual {
   logoSrc?: string;
   /** True quando o próprio logo já preenche o quadrado arredondado (ex.: Aprova) */
   fullBleed?: boolean;
-  /** True quando o logo vem de um fallback genérico de favicon externo */
-  isExternalFavicon?: boolean;
   /** Usa ícone de pasta estilizado para o Servidor de Arquivos */
   folderStyle?: boolean;
   containerClass: string;
   accentBarClass: string;
 }
 
-function getHostname(rawUrl?: string): string {
-  if (!rawUrl) return '';
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.hostname.toLowerCase();
-    }
-  } catch {
-    // URL interna ou inválida
-  }
-  return '';
-}
-
 export function resolveToolBrandVisual(
   tool: Pick<ToolDefinition, 'id' | 'slug' | 'name' | 'routeOrUrl' | 'integrationMode'>
 ): ToolBrandVisual {
   const haystack = `${tool.id} ${tool.slug} ${tool.name} ${tool.routeOrUrl || ''}`.toLowerCase();
-  const hostname = getHostname(tool.routeOrUrl);
 
   if (haystack.includes('geopixel') || haystack.includes('geoitaqua')) {
     return {
@@ -122,17 +106,6 @@ export function resolveToolBrandVisual(
     };
   }
 
-  // Fallback inteligente para qualquer outra ferramenta externa cadastrada no futuro
-  if (hostname) {
-    return {
-      logoSrc: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=128`,
-      isExternalFavicon: true,
-      containerClass:
-        'bg-white border-slate-200 group-hover:border-brand-primary/40 group-hover:shadow-blue-500/10',
-      accentBarClass: 'from-brand-primary via-brand-cyan to-brand-sky',
-    };
-  }
-
   return {
     containerClass:
       'bg-blue-50 border-blue-100 text-brand-dark group-hover:border-brand-primary/40 group-hover:shadow-blue-500/10',
@@ -158,7 +131,7 @@ export const ToolBrandBadge: React.FC<ToolBrandBadgeProps> = ({ tool, size = 'lg
 
   return (
     <div
-      className={`${boxSizeClass} border flex items-center justify-center shrink-0 overflow-hidden shadow-xs transition-all duration-300 ease-out will-change-transform [@media(hover:hover)]:group-hover:scale-110 [@media(hover:hover)]:group-hover:-translate-y-0.5 group-hover:shadow-md ${visual.containerClass}`}
+      className={`${boxSizeClass} border flex items-center justify-center shrink-0 overflow-hidden shadow-xs transition-[transform,box-shadow,border-color] duration-300 ease-out [@media(hover:hover)]:group-hover:scale-110 [@media(hover:hover)]:group-hover:-translate-y-0.5 group-hover:shadow-md motion-no-lift ${visual.containerClass}`}
     >
       {visual.logoSrc && !imgFailed ? (
         <img
@@ -167,12 +140,6 @@ export const ToolBrandBadge: React.FC<ToolBrandBadgeProps> = ({ tool, size = 'lg
           aria-hidden="true"
           loading="lazy"
           decoding="async"
-          onLoad={(e) => {
-            // Google S2 retorna um globo genérico de 16x16 quando o domínio não possui favicon indexado
-            if (visual.isExternalFavicon && e.currentTarget.naturalWidth <= 16) {
-              setImgFailed(true);
-            }
-          }}
           onError={() => setImgFailed(true)}
           className={
             visual.fullBleed

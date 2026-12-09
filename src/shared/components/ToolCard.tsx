@@ -29,11 +29,11 @@ export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = fa
   const brandVisual = resolveToolBrandVisual(tool);
 
   return (
-    <article className="group relative overflow-hidden bg-white rounded-2xl border border-slate-200 shadow-xs transition-all duration-300 ease-out [@media(hover:hover)]:hover:-translate-y-1 hover:shadow-lg hover:border-brand-primary/35 flex flex-col justify-between p-6">
+    <article className="group relative overflow-hidden bg-white rounded-2xl border border-slate-200 shadow-xs transition-[box-shadow,border-color] duration-200 ease-out hover:shadow-lg hover:border-brand-primary/35 flex flex-col justify-between p-6">
       {/* Linha de Destaque Superior no Hover (mesma linguagem visual dos painéis do Hub) */}
       <div
         aria-hidden="true"
-        className={`absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r ${brandVisual.accentBarClass} opacity-0 group-hover:opacity-100 transition-opacity duration-300`}
+        className={`absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r ${brandVisual.accentBarClass} opacity-0 scale-x-75 origin-left [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-hover:scale-x-100 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-no-lift`}
       />
 
       <div>
@@ -99,7 +99,8 @@ export const ToolCard: React.FC<ToolCardProps> = ({ tool, canAdminConfigure = fa
         {canAdminConfigure && (
           <Link
             to="/admin?tab=tools"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-brand-dark transition-colors"
+            data-touch-target="true"
+            className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-2 -mr-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-brand-dark transition-colors"
           >
             <Settings2 size={14} aria-hidden="true" />
             <span>Configurar</span>

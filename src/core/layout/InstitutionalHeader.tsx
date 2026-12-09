@@ -339,7 +339,7 @@ export const InstitutionalHeader: React.FC = () => {
                     <Bell size={17} aria-hidden="true" />
                   )}
                   {unreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs tabular-nums">
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs tabular-nums">
                       {unreadCount > 9 ? '9+' : unreadCount}
                     </span>
                   )}
@@ -349,7 +349,7 @@ export const InstitutionalHeader: React.FC = () => {
                   <div
                     role="dialog"
                     aria-label="Minhas tarefas e notificações"
-                    className="absolute right-0 mt-2 w-80 sm:w-96 bg-white text-slate-800 rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50"
+                    className="fixed inset-x-3 top-[calc(var(--portal-header-h)+0.5rem)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 bg-white text-slate-800 rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50 animate-popover-in"
                   >
                     <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                       <div>
@@ -433,7 +433,10 @@ export const InstitutionalHeader: React.FC = () => {
                               <div className="flex items-center justify-between gap-2">
                                 <span className="inline-flex items-center gap-1.5">
                                   {isUnread && (
-                                    <span className="w-2 h-2 rounded-full bg-brand-primary shrink-0" />
+                                    <span
+                                      aria-hidden="true"
+                                      className="w-2 h-2 rounded-full bg-brand-primary shrink-0"
+                                    />
                                   )}
                                   <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-extrabold uppercase">
                                     {task.departmentId}
@@ -509,7 +512,7 @@ export const InstitutionalHeader: React.FC = () => {
                     ref={menuContainerRef}
                     role="menu"
                     onKeyDown={handleUserMenuKeyDown}
-                    className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50"
+                    className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50 animate-popover-in"
                   >
                     <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
                       <p className="text-xs font-bold text-slate-900 truncate">{user.nome}</p>
@@ -570,7 +573,7 @@ export const InstitutionalHeader: React.FC = () => {
                 aria-label={mobileNavOpen ? 'Fechar menu de navegação' : 'Abrir menu de navegação'}
                 className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-white cursor-pointer"
               >
-                {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
+                {mobileNavOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
               </button>
             </div>
           )}
@@ -583,12 +586,12 @@ export const InstitutionalHeader: React.FC = () => {
           <div
             aria-hidden="true"
             onClick={() => setMobileNavOpen(false)}
-            className="md:hidden fixed inset-0 top-[var(--portal-header-h)] bg-slate-950/45 backdrop-blur-[1px] z-30"
+            className="md:hidden fixed inset-0 top-[var(--portal-header-h)] bg-slate-950/45 backdrop-blur-[1px] z-30 animate-backdrop-in"
           />
           <nav
             id="portal-mobile-nav"
             aria-label="Navegação mobile"
-            className="md:hidden absolute inset-x-0 top-full z-40 bg-brand-dark border-t border-white/15 border-b-2 border-b-brand-primary shadow-xl px-4 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] flex flex-col gap-1"
+            className="md:hidden absolute inset-x-0 top-full z-40 bg-brand-dark border-t border-white/15 border-b-2 border-b-brand-primary shadow-xl px-4 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] flex flex-col gap-1 animate-drawer-in"
           >
             <Link
               to="/"

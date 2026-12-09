@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { portalBackend } from '../repositories';
 import type { SelfRegisterInput, UserProfile } from '../types';
 
@@ -27,45 +27,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return unsubscribe;
   }, []);
 
-  const signIn = async (email: string, password: string, rememberMe = true) => {
+  const signIn = useCallback(async (email: string, password: string, rememberMe = true) => {
     const profile = await portalBackend.auth.signIn(email, password, rememberMe);
     setUser(profile);
     return profile;
-  };
+  }, []);
 
-  const register = async (input: SelfRegisterInput) => {
+  const register = useCallback(async (input: SelfRegisterInput) => {
     await portalBackend.auth.register(input);
-  };
+  }, []);
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     await portalBackend.auth.signOut();
     setUser(null);
-  };
+  }, []);
 
-  const sendPasswordReset = async (email: string) => {
+  const sendPasswordReset = useCallback(async (email: string) => {
     await portalBackend.auth.sendPasswordReset(email);
-  };
+  }, []);
 
-  const changePassword = async (currentPassword: string, newPassword: string) => {
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
     await portalBackend.auth.changePassword(currentPassword, newPassword);
-  };
+  }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        provider: portalBackend.provider,
-        signIn,
-        register,
-        signOut,
-        sendPasswordReset,
-        changePassword,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      loading,
+      provider: portalBackend.provider,
+      signIn,
+      register,
+      signOut,
+      sendPasswordReset,
+      changePassword,
+    }),
+    [user, loading, signIn, register, signOut, sendPasswordReset, changePassword]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export function useAuth(): AuthContextValue {

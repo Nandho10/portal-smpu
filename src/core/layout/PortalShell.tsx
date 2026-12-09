@@ -59,7 +59,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({ children, fullBleed = 
           role="status"
           aria-live="polite"
           data-print-hide="true"
-          className="fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] bg-white rounded-2xl border border-brand-primary/30 shadow-2xl p-4 animate-fade-up"
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-50 max-w-sm w-[calc(100vw-2rem)] bg-white rounded-2xl border border-brand-primary/30 shadow-2xl p-4 animate-fade-up"
         >
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 text-brand-primary flex items-center justify-center shrink-0">
@@ -74,7 +74,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({ children, fullBleed = 
                   type="button"
                   onClick={dismissToast}
                   aria-label="Fechar notificação"
-                  className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] -mr-1 -mt-1 inline-flex items-center justify-center rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-1 -mt-1 inline-flex items-center justify-center rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
                 >
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -83,15 +83,18 @@ export const PortalShell: React.FC<PortalShellProps> = ({ children, fullBleed = 
                 {latestToast.atividade}
               </p>
               {latestToast.numero && (
-                <p className="text-[11px] font-mono text-slate-500 mt-0.5">{latestToast.numero}</p>
+                <p className="text-[11px] font-mono text-slate-600 tabular-nums mt-0.5">
+                  {latestToast.numero}
+                </p>
               )}
               <Link
                 to={`/${latestToast.departmentId}/atividades?mine=1`}
+                data-touch-target="true"
                 onClick={() => {
                   markTaskSeen(latestToast.id);
                   dismissToast();
                 }}
-                className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark hover:text-brand-primary"
+                className="mt-2 inline-flex items-center gap-1.5 py-1 text-xs font-bold text-brand-dark hover:text-brand-primary"
               >
                 <span>Abrir minhas tarefas</span>
                 <ArrowRight size={13} aria-hidden="true" />

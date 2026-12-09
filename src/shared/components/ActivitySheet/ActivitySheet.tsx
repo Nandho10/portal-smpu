@@ -49,6 +49,7 @@ import {
   type UserProfile,
 } from '../../../core/types';
 import { exportActivitiesToCsv, exportActivitiesToXlsx } from '../../utils/exportActivities';
+import { getLocalIsoDate } from '../../utils/date';
 import { Modal } from '../Modal';
 import { ImportActivitiesModal } from './ImportActivitiesModal';
 
@@ -67,7 +68,7 @@ type SortField =
   | 'status';
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getLocalIsoDate();
 }
 
 function formatDateBr(isoDate: string): string {
@@ -117,6 +118,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const exportTriggerRef = useRef<HTMLButtonElement>(null);
+  const exportMenuListRef = useRef<HTMLDivElement>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [updatingStatusIds, setUpdatingStatusIds] = useState<Record<string, boolean>>({});
   const [confirmBulkArchive, setConfirmBulkArchive] = useState(false);
@@ -421,7 +423,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !userCanCreate || !quickForm.atividade.trim()) return;
+    if (!user || !userCanCreate) return;
+    if (!quickForm.atividade.trim()) {
+      showToast('error', 'Informe o nome da atividade ou demanda.');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -671,7 +677,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRecord || !editDraft || !editDraft.atividade.trim() || !user) return;
+    if (!editingRecord || !editDraft || !user) return;
+    if (!editDraft.atividade.trim()) {
+      showToast('error', 'Informe o nome da atividade ou demanda.');
+      return;
+    }
     if (!userCanReopen && (isActivityClosed(editingRecord.status) || editDraft.status === 'arquivada')) {
       showToast('error', 'Somente diretores podem reabrir ou arquivar tarefas.');
       return;
@@ -798,6 +808,28 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     }
   };
 
+  const handleExportMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const container = exportMenuListRef.current;
+    if (!container) return;
+    const items = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    if (items.length === 0) return;
+
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(currentIdx + 1) % items.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(currentIdx - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
   const activityDatalistId = `activities-list-${config.id}`;
   const origemDatalistId = `origens-list-${config.id}`;
 
@@ -831,7 +863,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             type="button"
             onClick={() => setFeedback(null)}
             aria-label="Fechar aviso"
-            className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
+            className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
           >
             <X size={14} aria-hidden="true" />
           </button>
@@ -978,6 +1010,17 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 ref={exportTriggerRef}
                 type="button"
                 onClick={() => setExportMenuOpen((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setExportMenuOpen(true);
+                    requestAnimationFrame(() => {
+                      exportMenuListRef.current
+                        ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+                        ?.focus();
+                    });
+                  }
+                }}
                 disabled={filteredRecords.length === 0 || exportingXlsx}
                 aria-expanded={exportMenuOpen}
                 aria-haspopup="menu"
@@ -998,9 +1041,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
               {exportMenuOpen && (
                 <div
+                  ref={exportMenuListRef}
                   role="menu"
                   aria-label="Opções de exportação"
-                  className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1 z-30"
+                  onKeyDown={handleExportMenuKeyDown}
+                  className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1 z-30 animate-popover-in"
                 >
                   <button
                     type="button"
@@ -1036,7 +1081,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         {userCanCreate && showQuickAdd && (
           <form
             onSubmit={handleQuickCreate}
-            className="bg-blue-50/55 border-b border-blue-200 px-4 sm:px-6 py-5 space-y-4"
+            className="bg-blue-50/55 border-b border-blue-200 px-4 sm:px-6 py-5 space-y-4 animate-fade-up"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-dark">
@@ -1061,7 +1106,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   required
                   value={quickForm.data}
                   onChange={(e) => setQuickForm((p) => ({ ...p, data: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono font-medium text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-mono font-medium text-slate-900"
                 />
               </div>
 
@@ -1080,7 +1125,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   placeholder="Selecione ou digite o tipo de atividade"
                   value={quickForm.atividade}
                   onChange={(e) => setQuickForm((p) => ({ ...p, atividade: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900"
                 />
               </div>
 
@@ -1103,7 +1148,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         nextStatus === 'concluida' ? p.dataEntrega || todayIso() : '',
                     }));
                   }}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-900"
                 >
                   <option value="pendente">Pendente</option>
                   <option value="em_andamento">Em andamento</option>
@@ -1126,7 +1171,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                     required
                     value={quickForm.dataEntrega || todayIso()}
                     onChange={(e) => setQuickForm((p) => ({ ...p, dataEntrega: e.target.value }))}
-                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-xs font-mono font-semibold text-slate-900"
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-base sm:text-xs font-mono font-semibold text-slate-900"
                   />
                 </div>
               )}
@@ -1145,7 +1190,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   placeholder="Ex: 1Doc, Processo Físico"
                   value={quickForm.origem}
                   onChange={(e) => setQuickForm((p) => ({ ...p, origem: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900"
                 />
               </div>
 
@@ -1162,7 +1207,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   placeholder="Ex: 1DOC-14.820/2026"
                   value={quickForm.numero}
                   onChange={(e) => setQuickForm((p) => ({ ...p, numero: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono font-medium text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-mono font-medium text-slate-900"
                 />
               </div>
 
@@ -1179,7 +1224,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   placeholder="Ex: 44442.12.018.0045"
                   value={quickForm.inscricao}
                   onChange={(e) => setQuickForm((p) => ({ ...p, inscricao: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono font-medium text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-mono font-medium text-slate-900"
                 />
               </div>
 
@@ -1203,7 +1248,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         funcionarioNome: chosen?.nome || p.funcionarioNome,
                       }));
                     }}
-                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-900"
                   >
                     <option value="">Selecionar servidor...</option>
                     {departmentUsers.map((u) => (
@@ -1219,7 +1264,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                     required
                     value={quickForm.funcionarioNome}
                     onChange={(e) => setQuickForm((p) => ({ ...p, funcionarioNome: e.target.value }))}
-                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900"
                   />
                 )}
               </div>
@@ -1237,7 +1282,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   placeholder="Resumo objetivo do serviço executado"
                   value={quickForm.descricao}
                   onChange={(e) => setQuickForm((p) => ({ ...p, descricao: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900"
                 />
               </div>
 
@@ -1254,7 +1299,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   placeholder="Pendências, encaminhamentos ou notas técnicas"
                   value={quickForm.observacoes}
                   onChange={(e) => setQuickForm((p) => ({ ...p, observacoes: e.target.value }))}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                  className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900"
                 />
               </div>
 
@@ -1277,7 +1322,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           customFields: { ...p.customFields, [col.key]: e.target.value },
                         }))
                       }
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                      className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900"
                     >
                       <option value="">Selecionar...</option>
                       {col.options.map((opt) => (
@@ -1298,7 +1343,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           customFields: { ...p.customFields, [col.key]: e.target.value },
                         }))
                       }
-                      className={`w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900 placeholder:text-slate-500 ${
+                      className={`w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-medium text-slate-900 placeholder:text-slate-500 ${
                         col.mono ? 'font-mono' : ''
                       }`}
                     />
@@ -1415,6 +1460,28 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </div>
           </div>
 
+          {dateFrom && dateTo && dateFrom > dateTo && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 flex items-center justify-between gap-2 flex-wrap"
+            >
+              <span>
+                A data inicial ({formatDateBr(dateFrom)}) é posterior à data final (
+                {formatDateBr(dateTo)}).
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="text-xs font-bold text-amber-950 underline hover:no-underline cursor-pointer"
+              >
+                Limpar período
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               {!userIsDirector && (
@@ -1517,7 +1584,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               )}
             </div>
 
-            <span className="text-xs text-slate-600 tabular-nums">
+            <span aria-live="polite" className="text-xs text-slate-600 tabular-nums">
               Exibindo <strong>{filteredRecords.length}</strong> de{' '}
               <strong>{scopeForCurrentView.length}</strong>{' '}
               {scopeForCurrentView.length === 1 ? 'tarefa' : 'tarefas'}
@@ -1550,7 +1617,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             <button
               type="button"
               onClick={loadActivities}
-              className="mt-2 inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+              className="mt-2 inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
             >
               <RefreshCw size={14} aria-hidden="true" />
               <span>Tentar novamente</span>
@@ -1603,7 +1670,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 const rowLocked = !userCanReopen && isActivityClosed(row.status);
 
                 return (
-                  <li key={row.id} className="p-4 space-y-3 bg-white">
+                  <li key={row.id} className="cv-auto-card p-4 space-y-3 bg-white">
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-slate-900 leading-snug break-words">
@@ -1860,13 +1927,16 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         </td>
                       )}
 
-                      <td className="px-3.5 py-3 font-bold text-slate-900 min-w-[200px]">
+                      <td className="px-3.5 py-3 font-bold text-slate-900 min-w-[200px] max-w-[320px] break-words">
                         {row.atividade}
                       </td>
 
-                      <td className="px-3.5 py-3 text-slate-700 whitespace-nowrap">
+                      <td className="px-3.5 py-3 text-slate-700 whitespace-nowrap max-w-[180px]">
                         {row.origem ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
+                          <span
+                            title={row.origem}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 max-w-full truncate"
+                          >
                             {row.origem}
                           </span>
                         ) : (
@@ -1874,16 +1944,25 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         )}
                       </td>
 
-                      <td className="px-3.5 py-3 font-mono text-slate-800 whitespace-nowrap tabular-nums">
+                      <td
+                        className="px-3.5 py-3 font-mono text-slate-800 whitespace-nowrap tabular-nums max-w-[180px] truncate"
+                        title={row.numero || undefined}
+                      >
                         {row.numero || <span className="text-slate-500">—</span>}
                       </td>
 
-                      <td className="px-3.5 py-3 font-mono text-brand-dark font-semibold whitespace-nowrap tabular-nums">
+                      <td
+                        className="px-3.5 py-3 font-mono text-brand-dark font-semibold whitespace-nowrap tabular-nums max-w-[180px] truncate"
+                        title={row.inscricao || undefined}
+                      >
                         {row.inscricao || <span className="text-slate-500 font-normal">—</span>}
                       </td>
 
                       {userIsDirector && (
-                        <td className="px-3.5 py-3 text-slate-800 font-medium whitespace-nowrap">
+                        <td
+                          className="px-3.5 py-3 text-slate-800 font-medium whitespace-nowrap max-w-[200px] truncate"
+                          title={row.funcionarioNome || undefined}
+                        >
                           {row.funcionarioNome}
                         </td>
                       )}
@@ -1984,7 +2063,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                                       ? 'Restaurar para Finalizadas'
                                       : 'Arquivar tarefa concluída'
                                   }
-                                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
+                                  className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
                                 >
                                   {row.status === 'arquivada' ? (
                                     <ArchiveRestore size={15} aria-hidden="true" />
@@ -1998,7 +2077,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                                 type="button"
                                 onClick={() => openEditModal(row)}
                                 aria-label={`Editar tarefa ${row.atividade}`}
-                                className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
+                                className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-brand-dark hover:bg-blue-50 transition-colors cursor-pointer"
                                 title={userIsDirector ? 'Editar tarefa' : 'Atualizar status, data de entrega e observações'}
                               >
                                 <Pencil size={15} aria-hidden="true" />
@@ -2016,7 +2095,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                                 type="button"
                                 onClick={() => setPendingDeleteId(row.id)}
                                 aria-label={`Excluir tarefa ${row.atividade}`}
-                                className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                                className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                                 title="Excluir tarefa"
                               >
                                 <Trash2 size={15} aria-hidden="true" />
@@ -2043,7 +2122,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   disabled={safePage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                   aria-label="Página anterior"
-                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ChevronLeft size={15} aria-hidden="true" />
                 </button>
@@ -2060,7 +2139,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         onClick={() => setCurrentPage(p)}
                         aria-label={`Ir para página ${p}`}
                         aria-current={safePage === p ? 'page' : undefined}
-                        className={`min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 border rounded-md shadow-2xs tabular-nums cursor-pointer ${
+                        className={`touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 border rounded-md shadow-2xs tabular-nums cursor-pointer ${
                           safePage === p
                             ? 'bg-brand-dark text-white border-brand-dark'
                             : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -2076,7 +2155,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   disabled={safePage >= totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                   aria-label="Próxima página"
-                  className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center bg-white border border-slate-300 rounded-md shadow-2xs hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ChevronRight size={15} aria-hidden="true" />
                 </button>
@@ -2279,7 +2358,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 disabled={!userIsDirector}
                 value={editDraft.data}
                 onChange={(e) => setEditDraft((p) => (p ? { ...p, data: e.target.value } : p))}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-mono"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm font-mono"
               />
             </div>
 
@@ -2370,7 +2449,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, atividade: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm"
               />
             </div>
 
@@ -2390,7 +2469,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, origem: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm"
               />
             </div>
 
@@ -2409,7 +2488,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, numero: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-mono"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm font-mono"
               />
             </div>
 
@@ -2428,7 +2507,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, inscricao: e.target.value } : p))
                 }
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-mono"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm font-mono"
               />
             </div>
 
@@ -2456,7 +2535,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                         : p
                     );
                   }}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                  className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold"
                 >
                   {!departmentUsers.some((u) => u.uid === editDraft.funcionarioId) && (
                     <option value={editDraft.funcionarioId}>{editDraft.funcionarioNome}</option>
@@ -2477,7 +2556,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   onChange={(e) =>
                     setEditDraft((p) => (p ? { ...p, funcionarioNome: e.target.value } : p))
                   }
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
+                  className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm"
                 />
               )}
             </div>
@@ -2497,7 +2576,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, descricao: e.target.value } : p))
                 }
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm"
               />
             </div>
 
@@ -2515,7 +2594,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 onChange={(e) =>
                   setEditDraft((p) => (p ? { ...p, observacoes: e.target.value } : p))
                 }
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm"
               />
             </div>
 
@@ -2545,7 +2624,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           : p
                       )
                     }
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm font-medium"
+                    className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm font-medium"
                   >
                     <option value="">Selecionar...</option>
                     {col.options.map((opt) => (
@@ -2574,7 +2653,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           : p
                       )
                     }
-                    className={`w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-sm placeholder:text-slate-500 ${
+                    className={`w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed text-base sm:text-sm placeholder:text-slate-500 ${
                       col.mono ? 'font-mono' : ''
                     }`}
                   />

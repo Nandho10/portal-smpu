@@ -121,7 +121,10 @@ export const LoginPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === 'reset') {
-      if (!email.trim()) return;
+      if (!email.trim()) {
+        setErrorMessage('Informe seu e-mail cadastrado para recuperar a senha.');
+        return;
+      }
       setErrorMessage('');
       setSuccessMessage('');
       setSubmitting(true);
@@ -187,7 +190,10 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    if (!email.trim() || !password) return;
+    if (!email.trim() || !password) {
+      setErrorMessage('Informe seu e-mail e sua senha cadastrados.');
+      return;
+    }
     await executeLogin(email, password);
   };
 
@@ -207,7 +213,6 @@ export const LoginPage: React.FC = () => {
           alt=""
           width={880}
           height={880}
-          loading="lazy"
           decoding="async"
           aria-hidden="true"
           className="pointer-events-none select-none absolute -top-28 -right-24 w-[440px] h-[440px] opacity-15 brightness-200"
@@ -217,7 +222,6 @@ export const LoginPage: React.FC = () => {
           alt=""
           width={880}
           height={880}
-          loading="lazy"
           decoding="async"
           aria-hidden="true"
           className="pointer-events-none select-none absolute -bottom-36 -left-24 w-[420px] h-[420px] opacity-20"
@@ -475,7 +479,7 @@ export const LoginPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => switchMode('reset')}
-                      className="inline-flex items-center min-h-[28px] px-1 rounded text-xs font-semibold text-brand-primary hover:text-brand-dark transition-colors cursor-pointer"
+                      className="inline-flex items-center min-h-[44px] sm:min-h-[32px] px-1.5 -mr-1.5 rounded text-xs font-semibold text-brand-primary hover:text-brand-dark transition-colors cursor-pointer"
                     >
                       Esqueci minha senha
                     </button>
@@ -502,12 +506,16 @@ export const LoginPage: React.FC = () => {
                     aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                     className="absolute inset-y-0 right-0 min-w-[44px] px-3 flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
-                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    {showPassword ? (
+                      <EyeOff size={17} aria-hidden="true" />
+                    ) : (
+                      <Eye size={17} aria-hidden="true" />
+                    )}
                   </button>
                 </div>
 
                 {mode === 'login' && (
-                  <label className="mt-3 inline-flex items-center gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                  <label className="mt-2 inline-flex items-center gap-2.5 min-h-[44px] sm:min-h-[32px] text-xs font-semibold text-slate-700 cursor-pointer select-none">
                     <input
                       id="login-remember-me"
                       type="checkbox"

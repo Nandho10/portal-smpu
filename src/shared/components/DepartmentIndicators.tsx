@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { portalBackend } from '../../core/repositories';
+import { getLocalIsoDate } from '../utils/date';
 import {
   ACTIVITY_STATUS_META,
   type ActivityRecord,
@@ -40,11 +41,11 @@ function getCutoffDate(period: PeriodKey): string | null {
   const now = new Date();
   if (period === '7d') {
     now.setDate(now.getDate() - 7);
-    return now.toISOString().slice(0, 10);
+    return getLocalIsoDate(now);
   }
   if (period === '30d') {
     now.setDate(now.getDate() - 30);
-    return now.toISOString().slice(0, 10);
+    return getLocalIsoDate(now);
   }
   if (period === 'month') {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
@@ -195,7 +196,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
         <button
           type="button"
           onClick={loadIndicators}
-          className="mt-1 inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+          className="mt-1 inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
         >
           <RefreshCw size={14} aria-hidden="true" />
           <span>Tentar novamente</span>
@@ -233,7 +234,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
               type="button"
               aria-pressed={period === key}
               onClick={() => setPeriod(key)}
-              className={`min-h-[38px] sm:min-h-[32px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`min-h-[44px] sm:min-h-[32px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 period === key
                   ? 'bg-brand-dark text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -332,7 +333,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                       <div
                         key={st}
                         style={{ width: `${pct}%` }}
-                        className={`${ACTIVITY_STATUS_META[st].dotClass} transition-[width]`}
+                        className={`${ACTIVITY_STATUS_META[st].dotClass} transition-opacity duration-200`}
                         title={`${ACTIVITY_STATUS_META[st].label}: ${metrics.byStatus[st]} (${Math.round(pct)}%)`}
                       />
                     );
@@ -383,7 +384,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
           ) : (
             <div className="h-44 flex items-end gap-3 pt-4">
               {metrics.monthlySeries.map(([ym, count]) => {
-                const heightPct = Math.max(12, Math.round((count / maxMonth) * 100));
+                const scaleY = Math.max(0.12, count / maxMonth);
                 const [year, month] = ym.split('-');
                 const label = month && year ? `${month}/${year.slice(2)}` : ym;
                 return (
@@ -391,11 +392,13 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                     <span className="text-xs font-extrabold text-brand-dark tabular-nums">
                       {count}
                     </span>
-                    <div
-                      aria-hidden="true"
-                      style={{ height: `${heightPct}%` }}
-                      className="w-full max-w-[48px] rounded-t-lg bg-gradient-to-t from-brand-dark to-brand-primary transition-[height]"
-                    />
+                    <div className="w-full max-w-[48px] flex-1 flex items-end overflow-hidden rounded-t-lg">
+                      <div
+                        aria-hidden="true"
+                        style={{ transform: `scaleY(${scaleY})` }}
+                        className="w-full h-full origin-bottom rounded-t-lg bg-gradient-to-t from-brand-dark to-brand-primary transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                      />
+                    </div>
                     <span className="text-[11px] font-mono font-semibold text-slate-600">
                       {label}
                     </span>
@@ -420,7 +423,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
           ) : (
             <ul className="space-y-3">
               {metrics.topServidores.map(([nome, data]) => {
-                const widthPct = Math.round((data.total / maxServidor) * 100);
+                const scaleX = data.total / maxServidor;
                 return (
                   <li key={nome} className="space-y-1">
                     <div className="flex items-center justify-between text-xs gap-2">
@@ -436,8 +439,8 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                     </div>
                     <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                       <div
-                        style={{ width: `${widthPct}%` }}
-                        className="h-full rounded-full bg-brand-primary"
+                        style={{ transform: `scaleX(${scaleX})` }}
+                        className="w-full h-full origin-left rounded-full bg-brand-primary transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
                       />
                     </div>
                   </li>
@@ -458,7 +461,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
           ) : (
             <ul className="space-y-3">
               {metrics.topAtividades.map(([atv, count]) => {
-                const widthPct = Math.round((count / maxAtividade) * 100);
+                const scaleX = count / maxAtividade;
                 return (
                   <li key={atv} className="space-y-1">
                     <div className="flex items-center justify-between text-xs gap-2">
@@ -471,8 +474,8 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                     </div>
                     <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                       <div
-                        style={{ width: `${widthPct}%` }}
-                        className="h-full rounded-full bg-brand-dark"
+                        style={{ transform: `scaleX(${scaleX})` }}
+                        className="w-full h-full origin-left rounded-full bg-brand-dark transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
                       />
                     </div>
                   </li>

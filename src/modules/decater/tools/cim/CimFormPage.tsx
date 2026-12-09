@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, CheckCircle, Loader2, RotateCcw, Copy, Trash2, Clock, X } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useAuth } from '../../../../core/auth/AuthContext';
 import { ConfirmDialog, Modal } from '../../../../shared/components/Modal';
+import { getLocalIsoDate, parseValidDate } from '../../../../shared/utils/date';
 import { CIM_BASE_PATH, CimSubNav } from './CimSubNav';
 import { cimDb as db } from './cimFirebase';
 import {
@@ -145,10 +146,38 @@ export default function CensoForm() {
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   const loadIds = searchParams.get('ids');
-  const idsList = useMemo(() => (loadIds ? loadIds.split(',') : []), [loadIds]);
+  const idsList = useMemo(
+    () => (loadIds ? loadIds.split(',').map((s) => s.trim()).filter(Boolean) : []),
+    [loadIds]
+  );
+  const [loadingRecord, setLoadingRecord] = useState(() => Boolean(loadId || idsList.length > 0));
+
+  const cepAbortRef = useRef<AbortController | null>(null);
+  const autosaveBadgeTimerRef = useRef<number | null>(null);
+  const postSaveTimerRef = useRef<number | null>(null);
+  const areaTriggerTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cepAbortRef.current?.abort();
+      if (autosaveBadgeTimerRef.current !== null) {
+        window.clearTimeout(autosaveBadgeTimerRef.current);
+      }
+      if (postSaveTimerRef.current !== null) {
+        window.clearTimeout(postSaveTimerRef.current);
+      }
+      if (areaTriggerTimerRef.current !== null) {
+        window.clearTimeout(areaTriggerTimerRef.current);
+      }
+    };
+  }, []);
 
   const [multiDocs, setMultiDocs] = useState<any[]>([]);
   const [activeDocIndex, setActiveDocIndex] = useState(0);
+  const multiDocsRef = useRef(multiDocs);
+  const activeDocIndexRef = useRef(activeDocIndex);
+  multiDocsRef.current = multiDocs;
+  activeDocIndexRef.current = activeDocIndex;
 
   // Autosave / Draft State
   const draftKey = useMemo(() => {
@@ -209,10 +238,10 @@ export default function CensoForm() {
         reset(pendingDraft.currentValues);
       }
       setShowDraftBanner(false);
-      if (pendingDraft.savedAt) {
-        const d = new Date(pendingDraft.savedAt);
+      const savedDate = parseValidDate(pendingDraft.savedAt);
+      if (savedDate) {
         setLastAutosaveTime(
-          d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          savedDate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         );
       }
       setTimeout(() => trigger(), 150);
@@ -240,25 +269,27 @@ export default function CensoForm() {
       clearTimeout(timeoutId);
       timeoutId = setTimeout(() => {
         const currentValues = getValues();
+        const currentMultiDocs = multiDocsRef.current;
+        const currentDocIndex = activeDocIndexRef.current;
         const hasContent = Boolean(
           currentValues.icFolha || currentValues.icParam || currentValues.icQuadra ||
           currentValues.icLoteCTM || currentValues.endereco || currentValues.proprietario ||
           currentValues.cep || currentValues.areaTerreno || currentValues.areaEdificada ||
-          (multiDocs && multiDocs.length > 1)
+          (currentMultiDocs && currentMultiDocs.length > 1)
         );
 
         if (!hasContent) return;
 
         try {
           setIsAutosaving(true);
-          const docsToSave = [...multiDocs];
+          const docsToSave = [...currentMultiDocs];
           if (docsToSave.length > 0) {
-            docsToSave[activeDocIndex] = { ...docsToSave[activeDocIndex], ...currentValues };
+            docsToSave[currentDocIndex] = { ...docsToSave[currentDocIndex], ...currentValues };
           }
           const draftData = {
             currentValues,
             multiDocs: docsToSave,
-            activeDocIndex,
+            activeDocIndex: currentDocIndex,
             savedAt: new Date().toISOString(),
           };
           localStorage.setItem(draftKey, JSON.stringify(draftData));
@@ -270,8 +301,15 @@ export default function CensoForm() {
           setLastAutosaveTime(timeStr);
         } catch (err) {
           console.error('Erro no autosave:', err);
+          showFormFeedback(
+            'error',
+            'Não foi possível salvar o rascunho local (armazenamento cheio ou bloqueado).'
+          );
         } finally {
-          setTimeout(() => setIsAutosaving(false), 400);
+          if (autosaveBadgeTimerRef.current !== null) {
+            window.clearTimeout(autosaveBadgeTimerRef.current);
+          }
+          autosaveBadgeTimerRef.current = window.setTimeout(() => setIsAutosaving(false), 400);
         }
       }, 1000);
     });
@@ -280,11 +318,16 @@ export default function CensoForm() {
       subscription.unsubscribe();
       clearTimeout(timeoutId);
     };
-  }, [watch, getValues, draftKey, multiDocs, activeDocIndex]);
+  }, [watch, getValues, draftKey]);
 
   useEffect(() => {
+    if (!loadId && idsList.length === 0) {
+      setLoadingRecord(false);
+      return;
+    }
     if (loadId) {
       let active = true;
+      setLoadingRecord(true);
       const loadData = async () => {
         try {
           const docRef = doc(db, 'censos', loadId);
@@ -294,7 +337,9 @@ export default function CensoForm() {
             const data = docSnap.data();
             data.id = docSnap.id;
             reset(data);
-            setTimeout(() => trigger(), 100);
+            setTimeout(() => {
+              if (active) trigger();
+            }, 100);
           } else {
             showFormFeedback('error', 'A ficha solicitada não foi encontrada no banco de dados.');
           }
@@ -306,6 +351,8 @@ export default function CensoForm() {
               'Não foi possível carregar os dados desta ficha. Verifique sua conexão e recarregue a página.'
             );
           }
+        } finally {
+          if (active) setLoadingRecord(false);
         }
       };
       loadData();
@@ -313,11 +360,12 @@ export default function CensoForm() {
         active = false;
       };
     }
-  }, [loadId, reset, trigger]);
+  }, [loadId, idsList.length, reset, trigger]);
 
   useEffect(() => {
     if (idsList.length > 0) {
       let active = true;
+      setLoadingRecord(true);
       const loadAllData = async () => {
         try {
           const promises = idsList.map((id) => getDoc(doc(db, 'censos', id)));
@@ -342,7 +390,9 @@ export default function CensoForm() {
             setMultiDocs(sortedDocs);
             setActiveDocIndex(0);
             reset(sortedDocs[0]);
-            setTimeout(() => trigger(), 100);
+            setTimeout(() => {
+              if (active) trigger();
+            }, 100);
           } else {
             showFormFeedback('error', 'Nenhuma das fichas selecionadas foi encontrada.');
           }
@@ -354,6 +404,8 @@ export default function CensoForm() {
               'Não foi possível carregar o lote de fichas. Verifique sua conexão e recarregue a página.'
             );
           }
+        } finally {
+          if (active) setLoadingRecord(false);
         }
       };
       loadAllData();
@@ -477,38 +529,43 @@ export default function CensoForm() {
     }
   };
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter') {
-        const target = e.target as HTMLElement;
-        if (target.tagName === 'INPUT' || target.tagName === 'SELECT') {
-          e.preventDefault();
-          const form = target.closest('form');
-          if (form) {
-            const elements = Array.from(form.elements).filter(
-              (el) =>
-                !el.hasAttribute('disabled') &&
-                (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'BUTTON')
-            ) as HTMLElement[];
-            const index = elements.indexOf(target);
-            if (index > -1 && index < elements.length - 1) {
-              elements[index + 1].focus();
-            }
-          }
-        }
-      }
-    };
+  const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== 'Enter') return;
+    const target = e.target as HTMLElement;
+    if (
+      target.tagName !== 'INPUT' ||
+      (target as HTMLInputElement).type === 'submit' ||
+      (target as HTMLInputElement).type === 'button'
+    ) {
+      return;
+    }
+    const form = e.currentTarget;
+    if (target.closest('form') !== form) return;
 
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, []);
+    e.preventDefault();
+    const elements = Array.from(form.elements).filter((el): el is HTMLElement => {
+      if (el.hasAttribute('disabled')) return false;
+      if (!['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(el.tagName)) return false;
+      return (el as HTMLElement).offsetParent !== null;
+    });
+    const index = elements.indexOf(target);
+    if (index > -1 && index < elements.length - 1) {
+      elements[index + 1].focus();
+    }
+  };
 
   const fetchCep = async (cep: string, type: 'entrega' | 'imovel') => {
     const cleanCep = cep.replace(/\D/g, '');
     if (cleanCep.length !== 8) return;
 
+    cepAbortRef.current?.abort();
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 6000);
+    cepAbortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 6000);
 
     try {
       const response = await fetch(`https://viacep.com.br/ws/${cleanCep}/json/`, {
@@ -536,13 +593,21 @@ export default function CensoForm() {
         setValue('bairroLoteamento', data.bairro || '');
       }
     } catch (e) {
+      if ((e as { name?: string })?.name === 'AbortError' && !timedOut) {
+        return;
+      }
       console.error('Erro ao buscar CEP', e);
       showFormFeedback(
         'error',
-        'Não foi possível consultar o CEP no momento. Você pode preencher o endereço manualmente.'
+        timedOut
+          ? 'Tempo esgotado ao consultar o CEP. Preencha o endereço manualmente.'
+          : 'Não foi possível consultar o CEP no momento. Você pode preencher o endereço manualmente.'
       );
     } finally {
       window.clearTimeout(timeoutId);
+      if (cepAbortRef.current === controller) {
+        cepAbortRef.current = null;
+      }
     }
   };
 
@@ -747,7 +812,10 @@ export default function CensoForm() {
       setShowDraftBanner(false);
 
       setSaveSuccess(true);
-      setTimeout(() => {
+      if (postSaveTimerRef.current !== null) {
+        window.clearTimeout(postSaveTimerRef.current);
+      }
+      postSaveTimerRef.current = window.setTimeout(() => {
         setSaveSuccess(false);
       }, 2000);
     } catch (e) {
@@ -818,7 +886,10 @@ export default function CensoForm() {
       setShowDraftBanner(false);
 
       setSaveSuccess(true);
-      setTimeout(() => {
+      if (postSaveTimerRef.current !== null) {
+        window.clearTimeout(postSaveTimerRef.current);
+      }
+      postSaveTimerRef.current = window.setTimeout(() => {
         setSaveSuccess(false);
         navigate(CIM_BASE_PATH);
       }, 2000);
@@ -845,7 +916,7 @@ export default function CensoForm() {
     );
 
     clearedValues.responsavel = userName;
-    clearedValues.dataLevantamentoInput = new Date().toISOString().split('T')[0];
+    clearedValues.dataLevantamentoInput = getLocalIsoDate();
 
     reset(clearedValues);
 
@@ -981,7 +1052,7 @@ export default function CensoForm() {
               type="button"
               onClick={() => setFormFeedback(null)}
               aria-label="Fechar aviso"
-              className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
+              className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] inline-flex items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
             >
               <X size={14} aria-hidden="true" />
             </button>
@@ -1003,14 +1074,23 @@ export default function CensoForm() {
                   Rascunho não salvo recuperado do seu computador
                 </h2>
                 <p className="text-xs text-amber-900 mt-0.5">
-                  Existe uma versão salva localmente em{' '}
-                  <strong className="tabular-nums">
-                    {new Date(pendingDraft.savedAt).toLocaleDateString('pt-BR')} às{' '}
-                    {new Date(pendingDraft.savedAt).toLocaleTimeString('pt-BR', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </strong>
+                  {(() => {
+                    const savedDate = parseValidDate(pendingDraft.savedAt);
+                    return savedDate ? (
+                      <>
+                        Existe uma versão salva localmente em{' '}
+                        <strong className="tabular-nums">
+                          {savedDate.toLocaleDateString('pt-BR')} às{' '}
+                          {savedDate.toLocaleTimeString('pt-BR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </strong>
+                      </>
+                    ) : (
+                      <>Existe uma versão salva localmente</>
+                    );
+                  })()}
                   {pendingDraft.multiDocs && pendingDraft.multiDocs.length > 1
                     ? ` (${pendingDraft.multiDocs.length} guias)`
                     : ''}
@@ -1022,7 +1102,7 @@ export default function CensoForm() {
               <button
                 type="button"
                 onClick={handleRestoreDraft}
-                className="min-h-[38px] bg-amber-700 hover:bg-amber-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[38px] bg-amber-700 hover:bg-amber-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw size={14} aria-hidden="true" />
                 <span>Restaurar Rascunho</span>
@@ -1030,7 +1110,7 @@ export default function CensoForm() {
               <button
                 type="button"
                 onClick={handleDiscardDraft}
-                className="min-h-[38px] bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 px-3.5 py-1.5 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[38px] bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 px-3.5 py-1.5 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer"
               >
                 <X size={14} aria-hidden="true" />
                 <span>Descartar</span>
@@ -1039,7 +1119,17 @@ export default function CensoForm() {
           </section>
         )}
 
-        <form onSubmit={handleSaveAll} className="space-y-4">
+        {loadingRecord ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-white border border-slate-200 rounded-2xl p-16 flex flex-col items-center justify-center gap-3 text-slate-600 shadow-xs"
+          >
+            <Loader2 size={28} className="animate-spin text-brand-dark" aria-hidden="true" />
+            <span className="text-sm font-medium">Carregando dados da ficha cadastral...</span>
+          </div>
+        ) : (
+        <form onSubmit={handleSaveAll} onKeyDown={handleFormKeyDown} className="space-y-4">
           {/* DOCUMENT SHEET */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 text-slate-800 font-sans shadow-xs">
             {/* Título conciso da Ficha + Abas de Seção */}
@@ -1058,11 +1148,12 @@ export default function CensoForm() {
                 </p>
               </div>
 
-              <div
-                role="tablist"
-                aria-label="Seções da ficha cadastral"
-                className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 shrink-0"
-              >
+              <div className="relative min-w-0 lg:shrink-0">
+                <div
+                  role="tablist"
+                  aria-label="Seções da ficha cadastral"
+                  className="flex items-center gap-1.5 overflow-x-auto scroll-px-2 pr-6 lg:pr-0 pb-1 lg:pb-0"
+                >
                 {(Object.keys(TAB_LABELS) as TabType[]).map((tab) => {
                   const disabledTab = tab === 'construcao' && !isConstrucaoEnabled;
                   const isSelected = activeTab === tab;
@@ -1105,6 +1196,11 @@ export default function CensoForm() {
                     </button>
                   );
                 })}
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="lg:hidden pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white to-transparent"
+                />
               </div>
             </div>
 
@@ -1506,7 +1602,12 @@ export default function CensoForm() {
                     {...register('areaOcupada', {
                       required: true,
                       onBlur: (e) => handleDecimalFormat(e, 'areaOcupada'),
-                      onChange: () => setTimeout(() => trigger(), 50),
+                      onChange: () => {
+                        if (areaTriggerTimerRef.current !== null) {
+                          window.clearTimeout(areaTriggerTimerRef.current);
+                        }
+                        areaTriggerTimerRef.current = window.setTimeout(() => trigger(), 150);
+                      },
                     })}
                     className={inputClass('areaOcupada', 'text-right font-bold tabular-nums')}
                   />
@@ -1764,7 +1865,7 @@ export default function CensoForm() {
           {/* Barra de Ações Inferior Fixa (com safe-area mobile e sem colisão com cabeçalho/sub-navegação) */}
           <div
             data-print-hide="true"
-            className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 bg-white/95 backdrop-blur-sm px-4 py-3 rounded-2xl shadow-lg border border-slate-200/90 ring-1 ring-slate-900/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="[@media(min-height:560px)]:sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 bg-white/95 backdrop-blur-sm px-4 py-3 rounded-2xl shadow-lg border border-slate-200/90 ring-1 ring-slate-900/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
             {/* Status do Autosave à esquerda */}
             <div
@@ -1878,6 +1979,7 @@ export default function CensoForm() {
             </div>
           </div>
         </form>
+        )}
       </div>
 
       {/* Modal acessível para Replicar Ficha */}

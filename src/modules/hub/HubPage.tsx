@@ -102,7 +102,7 @@ export const HubPage: React.FC = () => {
                 <Link
                   key={deptId}
                   to={`/${deptId}`}
-                  className={`group relative flex flex-col justify-between overflow-hidden min-h-[340px] sm:min-h-[400px] lg:min-h-[480px] p-6 sm:p-8 xl:p-12 text-white focus-visible:outline-4 focus-visible:outline-inset focus-visible:outline-brand-sky ${
+                  className={`group relative flex flex-col justify-between overflow-hidden min-h-[340px] sm:min-h-[400px] lg:min-h-[480px] p-6 sm:p-8 xl:p-12 text-white focus-visible:outline-3 focus-visible:-outline-offset-4 focus-visible:outline-brand-sky ${
                     !isSinglePanel && index === 0 ? 'border-b lg:border-b-0 lg:border-r border-white/15' : ''
                   }`}
                 >
@@ -115,19 +115,19 @@ export const HubPage: React.FC = () => {
                     decoding="async"
                     fetchPriority="high"
                     aria-hidden="true"
-                    className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out [@media(hover:hover)]:group-hover:scale-[1.04]"
+                    className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out [@media(hover:hover)]:group-hover:scale-[1.04] motion-no-lift"
                   />
 
                   {/* Camada de Contraste Institucional (garante legibilidade AAA em qualquer resolução) */}
                   <div
                     aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-t from-brand-deepest/95 via-brand-overlay/70 to-brand-darker/85 group-hover:via-brand-overlay/55 transition-colors duration-500"
+                    className="absolute inset-0 bg-gradient-to-t from-brand-deepest/95 via-brand-overlay/70 to-brand-darker/85 [@media(hover:hover)]:group-hover:via-brand-overlay/55 transition-colors duration-500"
                   />
 
                   {/* Linha de Destaque Superior no Hover */}
                   <div
                     aria-hidden="true"
-                    className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-brand-primary via-brand-cyan to-brand-sky opacity-60 group-hover:opacity-100 transition-opacity"
+                    className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-brand-primary via-brand-cyan to-brand-sky opacity-60 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity"
                   />
 
                   {/* Topo do Painel: Sigla + Métricas Rápidas */}
@@ -140,7 +140,7 @@ export const HubPage: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-950/45 border border-white/15 backdrop-blur-sm text-xs font-semibold text-white/95 tabular-nums">
                         <ClipboardList size={13} className="text-brand-sky" aria-hidden="true" />
-                        <span>{activityCounts[deptId]} atividades</span>
+                        <span>{activityCounts[deptId].toLocaleString('pt-BR')} atividades</span>
                       </span>
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-950/45 border border-white/15 backdrop-blur-sm text-xs font-semibold text-white/95 tabular-nums">
                         <Wrench size={13} className="text-brand-sky" aria-hidden="true" />
@@ -166,7 +166,7 @@ export const HubPage: React.FC = () => {
                       {config.name}
                     </h2>
 
-                    <p className="mt-3.5 text-sm sm:text-base text-white/85 leading-relaxed">
+                    <p className="mt-3.5 text-sm sm:text-base text-white/90 leading-relaxed">
                       {config.description}
                     </p>
 
@@ -187,12 +187,12 @@ export const HubPage: React.FC = () => {
                     </ul>
 
                     <div className="mt-8 flex items-center gap-4">
-                      <span className="inline-flex items-center gap-2.5 min-h-[46px] px-6 py-3 rounded-xl bg-brand-primary group-hover:bg-brand-cyan text-white group-hover:text-slate-950 font-bold text-sm shadow-lg transition-all">
+                      <span className="inline-flex items-center gap-2.5 min-h-[46px] px-6 py-3 rounded-xl bg-brand-primary [@media(hover:hover)]:group-hover:bg-brand-cyan text-white [@media(hover:hover)]:group-hover:text-slate-950 font-bold text-sm shadow-lg transition-[background-color,color,box-shadow] duration-200">
                         <span>Acessar área do {config.sigla}</span>
                         <ArrowRight
                           size={17}
                           aria-hidden="true"
-                          className="transition-transform group-hover:translate-x-1"
+                          className="transition-transform duration-200 [@media(hover:hover)]:group-hover:translate-x-1 motion-no-lift"
                         />
                       </span>
                     </div>
