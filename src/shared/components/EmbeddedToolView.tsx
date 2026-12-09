@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -30,6 +30,25 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
   const userIsAdmin = canManageUsers(user);
   const [expanded, setExpanded] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const expandButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setExpanded(false);
+        requestAnimationFrame(() => expandButtonRef.current?.focus());
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [expanded]);
 
   const rawUrl = tool.routeOrUrl?.trim() || '';
   const hasUrl = Boolean(rawUrl) && isSafeToolTarget(rawUrl, false);
@@ -37,6 +56,9 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
 
   return (
     <section
+      role={expanded ? 'dialog' : undefined}
+      aria-modal={expanded || undefined}
+      aria-label={expanded ? tool.name : undefined}
       className={
         expanded
           ? 'fixed inset-0 z-50 bg-surface-page flex flex-col'
@@ -91,6 +113,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
               </button>
 
               <button
+                ref={expandButtonRef}
                 type="button"
                 onClick={() => setExpanded((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"

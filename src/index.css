@@ -173,6 +173,13 @@
     scroll-behavior: auto;
   }
 
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+
   .animate-fade-up,
   .animate-pulse {
     animation: none;

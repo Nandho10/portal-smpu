@@ -287,7 +287,7 @@ export const FileExplorerPage: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap">
           <Link
             to={backPath}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
           >
             <ArrowLeft size={14} aria-hidden="true" />
             <span>Ferramentas</span>
@@ -297,7 +297,7 @@ export const FileExplorerPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setAddModalOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
             >
               <FolderPlus size={14} aria-hidden="true" />
               <span>Novo Atalho</span>
@@ -307,7 +307,7 @@ export const FileExplorerPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-brand-dark border border-blue-200 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-brand-dark border border-blue-200 text-xs font-bold cursor-pointer"
           >
             <HelpCircle size={14} aria-hidden="true" />
             <span>Não abriu? Configurar</span>
@@ -325,7 +325,7 @@ export const FileExplorerPage: React.FC = () => {
           return (
             <article
               key={item.id}
-              className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-brand-primary/40 transition-all p-6 flex flex-col justify-between gap-5"
+              className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-brand-primary/40 transition-[box-shadow,border-color] p-6 flex flex-col justify-between gap-5"
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
@@ -339,10 +339,10 @@ export const FileExplorerPage: React.FC = () => {
                       onClick={() => handleCopy(fullPath, item.id)}
                       title={isCopied ? 'Endereço copiado!' : 'Copiar endereço da pasta'}
                       aria-label={`Copiar endereço de ${item.label}`}
-                      className={`h-8 px-2 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] px-2 rounded-lg inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                         isCopied
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                       }`}
                     >
                       {isCopied ? (
@@ -361,7 +361,7 @@ export const FileExplorerPage: React.FC = () => {
                         onClick={() => handleRemoveShortcut(item.id)}
                         title="Remover atalho"
                         aria-label={`Remover ${item.label}`}
-                        className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 size={14} aria-hidden="true" />
                       </button>
@@ -386,12 +386,12 @@ export const FileExplorerPage: React.FC = () => {
       </div>
 
       {/* Nota discreta de rodapé */}
-      <p className="text-xs text-slate-500 text-center pt-1">
+      <p className="text-xs text-slate-600 text-center pt-1">
         Disponível apenas na rede interna da Secretaria. Primeira vez neste computador?{' '}
         <button
           type="button"
           onClick={() => setHelpOpen(true)}
-          className="font-bold text-brand-primary hover:underline cursor-pointer"
+          className="font-bold text-brand-dark hover:underline cursor-pointer"
         >
           Clique aqui para ativar em 1 passo.
         </button>

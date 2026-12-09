@@ -252,7 +252,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             <ClipboardList size={22} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
               Total no Período
             </p>
             <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
@@ -266,7 +266,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             <CheckCircle2 size={22} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
               Taxa de Conclusão
             </p>
             <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700 tabular-nums truncate">
@@ -280,7 +280,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             <Clock size={22} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
               Em Andamento / Pend.
             </p>
             <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
@@ -294,7 +294,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             <Users size={22} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
               Servidores Ativos
             </p>
             <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
@@ -314,13 +314,16 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
           </h3>
 
           {metrics.total === 0 ? (
-            <p className="text-xs text-slate-500 py-8 text-center">
+            <p className="text-xs text-slate-600 py-8 text-center">
               Nenhuma atividade registrada neste período.
             </p>
           ) : (
             <>
               {/* Barra empilhada */}
-              <div className="h-4 w-full rounded-full overflow-hidden flex bg-slate-100">
+              <div
+                aria-hidden="true"
+                className="h-4 w-full rounded-full overflow-hidden flex bg-slate-100"
+              >
                 {(['concluida', 'em_andamento', 'pendente', 'arquivada'] as ActivityStatus[]).map(
                   (st) => {
                     const pct = (metrics.byStatus[st] / metrics.total) * 100;
@@ -329,7 +332,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                       <div
                         key={st}
                         style={{ width: `${pct}%` }}
-                        className={`${ACTIVITY_STATUS_META[st].dotClass} transition-all`}
+                        className={`${ACTIVITY_STATUS_META[st].dotClass} transition-[width]`}
                         title={`${ACTIVITY_STATUS_META[st].label}: ${metrics.byStatus[st]} (${Math.round(pct)}%)`}
                       />
                     );
@@ -348,11 +351,14 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                         className="rounded-xl border border-slate-200 p-3 flex items-center justify-between"
                       >
                         <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                          <span className={`w-2.5 h-2.5 rounded-full ${ACTIVITY_STATUS_META[st].dotClass}`} />
+                          <span
+                            aria-hidden="true"
+                            className={`w-2.5 h-2.5 rounded-full ${ACTIVITY_STATUS_META[st].dotClass}`}
+                          />
                           {ACTIVITY_STATUS_META[st].label}
                         </span>
                         <span className="text-xs font-extrabold text-slate-900 tabular-nums">
-                          {count} <span className="text-slate-500 font-medium">({pct}%)</span>
+                          {count} <span className="text-slate-600 font-medium">({pct}%)</span>
                         </span>
                       </div>
                     );
@@ -371,7 +377,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
           </h3>
 
           {metrics.monthlySeries.length === 0 ? (
-            <p className="text-xs text-slate-500 py-8 text-center">
+            <p className="text-xs text-slate-600 py-8 text-center">
               Nenhuma atividade registrada neste período.
             </p>
           ) : (
@@ -386,8 +392,9 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                       {count}
                     </span>
                     <div
+                      aria-hidden="true"
                       style={{ height: `${heightPct}%` }}
-                      className="w-full max-w-[48px] rounded-t-lg bg-gradient-to-t from-brand-dark to-brand-primary transition-all"
+                      className="w-full max-w-[48px] rounded-t-lg bg-gradient-to-t from-brand-dark to-brand-primary transition-[height]"
                     />
                     <span className="text-[11px] font-mono font-semibold text-slate-600">
                       {label}
@@ -409,7 +416,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             <span>Produtividade por Servidor</span>
           </h3>
           {metrics.topServidores.length === 0 ? (
-            <p className="text-xs text-slate-500 py-6 text-center">Sem dados no período.</p>
+            <p className="text-xs text-slate-600 py-6 text-center">Sem dados no período.</p>
           ) : (
             <ul className="space-y-3">
               {metrics.topServidores.map(([nome, data]) => {
@@ -447,7 +454,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             <span>Principais Atividades</span>
           </h3>
           {metrics.topAtividades.length === 0 ? (
-            <p className="text-xs text-slate-500 py-6 text-center">Sem dados no período.</p>
+            <p className="text-xs text-slate-600 py-6 text-center">Sem dados no período.</p>
           ) : (
             <ul className="space-y-3">
               {metrics.topAtividades.map(([atv, count]) => {
@@ -482,7 +489,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             <span>Origens das Demandas</span>
           </h3>
           {metrics.topOrigens.length === 0 ? (
-            <p className="text-xs text-slate-500 py-6 text-center">Sem dados no período.</p>
+            <p className="text-xs text-slate-600 py-6 text-center">Sem dados no período.</p>
           ) : (
             <ul className="space-y-2.5">
               {metrics.topOrigens.map(([orig, count]) => {
@@ -496,7 +503,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                       {orig}
                     </span>
                     <span className="font-bold text-brand-dark tabular-nums shrink-0">
-                      {count} <span className="text-slate-500 font-medium">({pct}%)</span>
+                      {count} <span className="text-slate-600 font-medium">({pct}%)</span>
                     </span>
                   </li>
                 );

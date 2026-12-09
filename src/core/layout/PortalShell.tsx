@@ -74,9 +74,9 @@ export const PortalShell: React.FC<PortalShellProps> = ({ children, fullBleed = 
                   type="button"
                   onClick={dismissToast}
                   aria-label="Fechar notificação"
-                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] -mr-1 -mt-1 inline-flex items-center justify-center rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
                 >
-                  <X size={14} />
+                  <X size={14} aria-hidden="true" />
                 </button>
               </div>
               <p className="text-xs font-bold text-slate-900 mt-0.5 line-clamp-2">

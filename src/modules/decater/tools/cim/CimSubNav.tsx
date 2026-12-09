@@ -103,7 +103,7 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => onTabClick?.(idx)}
-                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-bold font-mono border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-bold font-mono border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-brand-dark text-white border-brand-dark shadow-2xs'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'

@@ -943,7 +943,7 @@ export const AdminPage: React.FC = () => {
                               <p className="text-sm font-bold text-slate-900">
                                 {item.nome}
                                 {isSelf && (
-                                  <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-brand-primary border border-blue-200">
+                                  <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-brand-dark border border-blue-200">
                                     Você
                                   </span>
                                 )}
@@ -1108,7 +1108,7 @@ export const AdminPage: React.FC = () => {
                               <p className="font-bold text-slate-900">
                                 {item.nome}
                                 {isSelf && (
-                                  <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-brand-primary border border-blue-200">
+                                  <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-brand-dark border border-blue-200">
                                     Você
                                   </span>
                                 )}
@@ -1346,10 +1346,17 @@ export const AdminPage: React.FC = () => {
 
                   {/* Habilitar / Desabilitar por Departamento */}
                   <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Departamentos:
-                    </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                        Departamentos:
+                      </span>
+                      {!tool.enabled && (
+                        <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                          Inativa globalmente
+                        </span>
+                      )}
+                    </div>
+                    <div className={`flex items-center gap-1.5 ${!tool.enabled ? 'opacity-55' : ''}`}>
                       {(
                         [
                           ['decater', 'DECATER'],
@@ -1363,16 +1370,18 @@ export const AdminPage: React.FC = () => {
                             type="button"
                             onClick={() => handleToggleToolDepartment(tool, deptId)}
                             title={
-                              isDeptEnabled
-                                ? `Desabilitar ${tool.shortName} no ${sigla}`
-                                : `Habilitar ${tool.shortName} no ${sigla}`
+                              !tool.enabled
+                                ? 'Ferramenta desativada globalmente — reative abaixo para exibir nos setores'
+                                : isDeptEnabled
+                                  ? `Desabilitar ${tool.shortName} no ${sigla}`
+                                  : `Habilitar ${tool.shortName} no ${sigla}`
                             }
-                            className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-extrabold uppercase tracking-wider transition-colors cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-extrabold uppercase tracking-wider transition-colors cursor-pointer ${
                               isDeptEnabled
                                 ? deptId === 'decater'
                                   ? 'bg-brand-dark text-white border-brand-dark hover:bg-brand-darker'
                                   : 'bg-sky-700 text-white border-sky-700 hover:bg-sky-800'
-                                : 'bg-slate-50 text-slate-400 border-slate-200 hover:text-slate-700 hover:border-slate-300'
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300'
                             }`}
                           >
                             {isDeptEnabled ? (

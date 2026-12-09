@@ -1050,6 +1050,11 @@ export default function CensoForm() {
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
                   Preencha as seções obrigatórias marcadas com * para liberar o salvamento.
+                  {!isConstrucaoEnabled && (
+                    <span className="block text-[11px] text-slate-500 mt-0.5">
+                      A seção Construção é liberada ao informar Área Ocupada &gt; 0 na aba Terreno.
+                    </span>
+                  )}
                 </p>
               </div>
 
@@ -1071,6 +1076,11 @@ export default function CensoForm() {
                       tabIndex={isSelected ? 0 : -1}
                       aria-selected={isSelected}
                       aria-controls={`panel-${tab}`}
+                      title={
+                        disabledTab
+                          ? 'Informe Área Ocupada > 0 na aba Terreno para habilitar esta seção'
+                          : undefined
+                      }
                       onClick={() => {
                         if (disabledTab) return;
                         setActiveTab(tab);
@@ -1079,7 +1089,7 @@ export default function CensoForm() {
                       disabled={disabledTab}
                       className={`min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl font-bold text-xs tracking-wide whitespace-nowrap shrink-0 transition-colors relative border ${
                         disabledTab
-                          ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                          ? 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed'
                           : isSelected
                             ? 'bg-brand-dark text-white border-brand-dark shadow-xs cursor-pointer'
                             : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-brand-dark cursor-pointer'

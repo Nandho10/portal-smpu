@@ -66,34 +66,37 @@ export const DepartmentWorkspaceLayout: React.FC<DepartmentWorkspaceLayoutProps>
             height={1200}
             decoding="async"
             aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover object-center opacity-30"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-20"
           />
           <div
             aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-r from-brand-darker/95 via-brand-dark/88 to-brand-darker/80"
+            className="absolute inset-0 bg-gradient-to-r from-brand-darker/95 via-brand-dark/90 to-brand-darker/85"
           />
 
-          <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-6 py-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-white/14 border border-white/20 text-[11px] font-extrabold uppercase tracking-[0.14em] text-brand-sky">
-                    <DeptIcon size={13} aria-hidden="true" />
-                    <span>{config.sigla}</span>
-                  </span>
-                  <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-white">
+          <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 sm:py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-white/14 border border-white/20 text-[11px] font-extrabold uppercase tracking-[0.14em] text-brand-sky shrink-0">
+                  <DeptIcon size={12} aria-hidden="true" />
+                  <span>{config.sigla}</span>
+                </span>
+                <div className="min-w-0">
+                  <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
                     {config.name}
                   </h1>
+                  <p className="hidden md:block text-xs text-white/75 truncate">
+                    {config.tagline}
+                  </p>
                 </div>
-                <p className="text-xs sm:text-sm text-white/80 mt-1">{config.tagline}</p>
               </div>
 
               <Link
                 to="/"
-                className="inline-flex items-center gap-1.5 self-start sm:self-center min-h-[38px] px-3.5 py-2 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors shrink-0"
+                className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors shrink-0"
               >
                 <ArrowLeft size={14} aria-hidden="true" />
-                <span>Hub Departamental</span>
+                <span className="hidden sm:inline">Hub Departamental</span>
+                <span className="sm:hidden">Hub</span>
               </Link>
             </div>
           </div>

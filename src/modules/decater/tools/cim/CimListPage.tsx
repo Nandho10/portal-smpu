@@ -718,9 +718,13 @@ const Admin = () => {
 
                 {/* Grupo 2: Ações sobre itens selecionados */}
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {selectedIds.length > 0 && (
+                  {selectedIds.length > 0 ? (
                     <span className="px-2 py-1 rounded-md bg-blue-50 border border-blue-200 text-brand-dark text-[11px] font-bold tabular-nums">
                       {selectedIds.length} {selectedIds.length === 1 ? 'selecionado' : 'selecionados'}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-medium text-slate-600 hidden sm:inline">
+                      Selecione linhas:
                     </span>
                   )}
 

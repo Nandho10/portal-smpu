@@ -90,10 +90,10 @@ export const CimDashboardPage: React.FC = () => {
 
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+          <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
             <BarChart3 className="text-brand-dark" size={20} aria-hidden="true" />
             <span>Painel Gerencial do Censo Imobiliário</span>
-          </h3>
+          </h2>
           <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
             Estatísticas e produtividade geral dos levantamentos registrados no CIM.
           </p>
@@ -192,10 +192,10 @@ export const CimDashboardPage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <section className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
               <div className="border-b border-slate-200 px-6 py-4">
-                <h4 className="font-bold text-slate-900 flex items-center gap-2 text-base">
+                <h3 className="font-bold text-slate-900 flex items-center gap-2 text-base">
                   <Users size={18} className="text-brand-dark" aria-hidden="true" />
                   <span>Top 5 Agentes (Cadastros)</span>
-                </h4>
+                </h3>
               </div>
               <div className="p-6">
                 {metrics.sortedUsers.length > 0 ? (
@@ -224,10 +224,10 @@ export const CimDashboardPage: React.FC = () => {
 
             <section className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
               <div className="border-b border-slate-200 px-6 py-4">
-                <h4 className="font-bold text-slate-900 flex items-center gap-2 text-base">
+                <h3 className="font-bold text-slate-900 flex items-center gap-2 text-base">
                   <MapPin size={18} className="text-brand-dark" aria-hidden="true" />
                   <span>Top 5 Bairros</span>
-                </h4>
+                </h3>
               </div>
               <div className="p-6">
                 {metrics.sortedBairros.length > 0 ? (

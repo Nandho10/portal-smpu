@@ -48,8 +48,10 @@ export const InstitutionalHeader: React.FC = () => {
   );
   const dropdownRef = useRef<HTMLDivElement>(null);
   const notifDropdownRef = useRef<HTMLDivElement>(null);
+  const notifTriggerRef = useRef<HTMLButtonElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
   const accessibleDepartments = getAccessibleDepartments(user);
   const userIsAdmin = canManageUsers(user);
@@ -62,7 +64,10 @@ export const InstitutionalHeader: React.FC = () => {
       }
     };
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setNotifOpen(false);
+      if (event.key === 'Escape') {
+        setNotifOpen(false);
+        notifTriggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKey);
@@ -100,7 +105,10 @@ export const InstitutionalHeader: React.FC = () => {
   useEffect(() => {
     if (!mobileNavOpen) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileNavOpen(false);
+      if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+        mobileMenuTriggerRef.current?.focus();
+      }
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
@@ -313,13 +321,14 @@ export const InstitutionalHeader: React.FC = () => {
               {/* Sino de Notificações (Alertas no Windows / Navegador + Tarefas Atribuídas) */}
               <div className="relative" ref={notifDropdownRef}>
                 <button
+                  ref={notifTriggerRef}
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
                     setNotifOpen((prev) => !prev);
                   }}
                   aria-expanded={notifOpen}
-                  aria-haspopup="menu"
+                  aria-haspopup="dialog"
                   aria-label={`Notificações de tarefas${unreadCount > 0 ? ` (${unreadCount} novas)` : ''}`}
                   title="Minhas tarefas e notificações no Windows"
                   className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-white/20 bg-white/10 hover:bg-white/18 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
@@ -337,7 +346,11 @@ export const InstitutionalHeader: React.FC = () => {
                 </button>
 
                 {notifOpen && (
-                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white text-slate-800 rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50">
+                  <div
+                    role="dialog"
+                    aria-label="Minhas tarefas e notificações"
+                    className="absolute right-0 mt-2 w-80 sm:w-96 bg-white text-slate-800 rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50"
+                  >
                     <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-extrabold text-slate-900">
@@ -549,6 +562,7 @@ export const InstitutionalHeader: React.FC = () => {
 
               {/* Botão Mobile */}
               <button
+                ref={mobileMenuTriggerRef}
                 type="button"
                 onClick={() => setMobileNavOpen((prev) => !prev)}
                 aria-expanded={mobileNavOpen}

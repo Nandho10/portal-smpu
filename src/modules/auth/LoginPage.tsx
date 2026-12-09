@@ -287,7 +287,7 @@ export const LoginPage: React.FC = () => {
         <div className="w-full max-w-md">
           {/* Assinatura Conjunta Positiva (Fundo Claro — respeitando MIV_PMI.pdf) */}
           <div className="mb-8 flex flex-col items-center text-center">
-            <div className="py-3 px-2">
+            <div className="py-3 px-2 lg:hidden">
               <img
                 src="/assets/branding/logo-planejamento-light.png"
                 alt="Secretaria de Planejamento Urbano — Prefeitura Municipal de Itaquaquecetuba"
@@ -298,7 +298,7 @@ export const LoginPage: React.FC = () => {
                 className="h-12 sm:h-14 w-auto object-contain"
               />
             </div>
-            <div className="h-px w-24 bg-slate-200 my-4" aria-hidden="true" />
+            <div className="h-px w-24 bg-slate-200 my-4 lg:hidden" aria-hidden="true" />
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
               {mode === 'register'
                 ? 'Solicitar Cadastro de Servidor'
@@ -410,7 +410,7 @@ export const LoginPage: React.FC = () => {
                 {mode === 'register' ? 'E-mail de Preferência *' : 'E-mail'}
               </label>
               <div className="relative">
-                <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
+                <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500 pointer-events-none">
                   <Mail size={17} aria-hidden="true" />
                 </span>
                 <input
@@ -561,7 +561,7 @@ export const LoginPage: React.FC = () => {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[46px] mt-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-sm font-bold shadow-sm hover:shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer"
+              className="w-full min-h-[46px] mt-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-sm font-bold shadow-sm hover:shadow-md flex items-center justify-center gap-2 transition-[background-color,box-shadow] cursor-pointer"
             >
               {submitting ? (
                 <>
@@ -628,7 +628,7 @@ export const LoginPage: React.FC = () => {
                       <p className="text-xs font-bold text-slate-900 group-hover:text-brand-dark truncate">
                         {demo.nome}
                       </p>
-                      <p className="text-[11px] font-semibold text-brand-primary mt-0.5">
+                      <p className="text-[11px] font-semibold text-brand-dark mt-0.5">
                         {scopeLabel}
                       </p>
                       <p className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
