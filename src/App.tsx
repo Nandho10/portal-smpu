@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import { AuthProvider } from './core/auth/AuthContext';
 import { ProtectedRoute } from './core/auth/ProtectedRoute';
 import { ErrorBoundary } from './core/layout/ErrorBoundary';
@@ -76,10 +77,7 @@ const RouteLoader: React.FC = () => (
     aria-live="polite"
     className="min-h-screen flex flex-col items-center justify-center bg-surface-page gap-3 text-slate-600"
   >
-    <div
-      aria-hidden="true"
-      className="h-10 w-10 rounded-full border-2 border-slate-200 border-t-brand-dark animate-spin"
-    />
+    <Loader2 size={28} className="animate-spin text-brand-dark" aria-hidden="true" />
     <span className="text-sm font-medium">Carregando módulo...</span>
   </div>
 );

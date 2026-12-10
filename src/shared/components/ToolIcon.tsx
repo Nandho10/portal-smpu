@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ClipboardList,
   Compass,
@@ -65,7 +65,7 @@ export function resolveToolBrandVisual(
       logoSrc: '/assets/tools/aprova.svg',
       fullBleed: true,
       containerClass:
-        'bg-[#262626] border-slate-700/70 group-hover:border-cyan-400/70 group-hover:shadow-cyan-500/20',
+        'bg-tool-aprova-bg border-slate-700/70 group-hover:border-cyan-400/70 group-hover:shadow-cyan-500/20',
       accentBarClass: 'from-cyan-400 via-sky-400 to-brand-primary',
     };
   }
@@ -84,7 +84,7 @@ export function resolveToolBrandVisual(
       logoSrc: '/assets/tools/1doc.svg',
       containerClass:
         'bg-white border-blue-200/80 group-hover:border-blue-500/60 group-hover:shadow-blue-500/15',
-      accentBarClass: 'from-[#0058DB] via-sky-500 to-cyan-400',
+      accentBarClass: 'from-tool-1doc via-sky-500 to-cyan-400',
     };
   }
 
@@ -101,7 +101,7 @@ export function resolveToolBrandVisual(
     return {
       folderStyle: true,
       containerClass:
-        'bg-amber-50 border-amber-200/90 text-amber-600 group-hover:border-amber-400/80 group-hover:shadow-amber-500/15',
+        'bg-status-warning-bg border-status-warning-border text-status-warning-solid group-hover:border-status-warning/50 group-hover:shadow-amber-500/15',
       accentBarClass: 'from-amber-400 via-amber-500 to-orange-400',
     };
   }
@@ -120,18 +120,15 @@ interface ToolBrandBadgeProps {
 
 export const ToolBrandBadge: React.FC<ToolBrandBadgeProps> = ({ tool, size = 'lg' }) => {
   const visual = resolveToolBrandVisual(tool);
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [visual.logoSrc]);
+  const [failedLogoSrc, setFailedLogoSrc] = useState<string | null>(null);
+  const imgFailed = Boolean(visual.logoSrc && failedLogoSrc === visual.logoSrc);
 
   const boxSizeClass = size === 'lg' ? 'w-14 h-14 rounded-2xl' : 'w-11 h-11 rounded-xl';
   const iconSize = size === 'lg' ? 24 : 20;
 
   return (
     <div
-      className={`${boxSizeClass} border flex items-center justify-center shrink-0 overflow-hidden shadow-xs transition-[transform,box-shadow,border-color] duration-300 ease-out [@media(hover:hover)]:group-hover:scale-110 [@media(hover:hover)]:group-hover:-translate-y-0.5 group-hover:shadow-md motion-no-lift ${visual.containerClass}`}
+      className={`${boxSizeClass} border flex items-center justify-center shrink-0 overflow-hidden shadow-xs transition-[transform,border-color] duration-200 ease-[var(--ease-out)] [@media(hover:hover)_and_(pointer:fine)]:group-hover:scale-[1.04] motion-no-lift ${visual.containerClass}`}
     >
       {visual.logoSrc && !imgFailed ? (
         <img
@@ -140,7 +137,7 @@ export const ToolBrandBadge: React.FC<ToolBrandBadgeProps> = ({ tool, size = 'lg
           aria-hidden="true"
           loading="lazy"
           decoding="async"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedLogoSrc(visual.logoSrc ?? null)}
           className={
             visual.fullBleed
               ? 'w-full h-full object-cover'

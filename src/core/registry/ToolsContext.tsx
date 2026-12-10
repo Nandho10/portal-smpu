@@ -43,8 +43,37 @@ export const ToolsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [user]);
 
   useEffect(() => {
-    refreshTools();
-  }, [refreshTools]);
+    let active = true;
+    const defaults = getAllDefaultTools();
+    if (!user || !user.active) {
+      Promise.resolve().then(() => {
+        if (active) setTools(defaults);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    const load = async () => {
+      setLoading(true);
+      try {
+        const loaded = isAdmin(user)
+          ? await portalBackend.tools.listAll(defaults)
+          : await portalBackend.tools.listAll(defaults, getAccessibleDepartments(user));
+        if (active) setTools(loaded);
+      } catch (err) {
+        console.error('Erro ao carregar catálogo de ferramentas:', err);
+        if (active) setTools(defaults);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const getDepartmentTools = useCallback(
     (departmentId: DepartmentId, includeDisabled = false) =>

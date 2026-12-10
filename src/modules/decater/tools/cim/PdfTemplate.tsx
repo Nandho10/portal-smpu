@@ -55,26 +55,34 @@ export const PdfTemplate: React.FC<PdfTemplateProps> = ({ data }) => {
   return (
     <div 
       id="pdf-template" 
-      className="bg-slate-50 p-1 font-sans text-slate-800" 
+      className="bg-white p-1 font-sans text-slate-800" 
       style={{ 
         position: 'absolute', 
         top: 0, 
         left: 0,
         zIndex: -50,
         width: '794px', 
-        height: '1123px',
-        backgroundColor: '#ffffff'
+        height: '1123px'
       }}
     >
       
       {/* HEADER */}
       <div className="flex flex-col items-center justify-center mb-1">
         <div className="h-10 overflow-hidden flex items-center justify-center w-full">
-          <img src="/assets/branding/brasao-pdf.png" alt="Brasão" className="w-[180px] h-auto object-contain" onError={(e) => e.currentTarget.style.display = 'none'} />
+          <img
+            src="/assets/branding/brasao-pdf.png"
+            alt="Brasão"
+            width={180}
+            height={40}
+            className="w-[180px] h-auto object-contain"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+          />
         </div>
         <div className="text-center relative z-10">
           <h2 className="text-[12px] font-bold text-slate-800 tracking-wide uppercase">DECATER - DEPARTAMENTO DE CADASTRO TERRITORIAL</h2>
-          <h3 className="text-[10px] font-semibold text-slate-500 mt-0 mb-0">Ficha de Atualização Cadastral</h3>
+          <h3 className="text-[10px] font-semibold text-slate-600 mt-0 mb-0">Ficha de Atualização Cadastral</h3>
         </div>
       </div>
 

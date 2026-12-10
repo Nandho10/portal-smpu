@@ -20,6 +20,7 @@ import { canManageUsers, getAccessibleDepartments } from '../auth/rbac';
 import { useTaskNotifications } from '../notifications/TaskNotificationsContext';
 import { ACTIVITY_STATUS_META, USER_ROLE_LABELS } from '../types';
 import { Modal } from '../../shared/components/Modal';
+import { usePresence } from '../../shared/hooks/usePresence';
 
 export const InstitutionalHeader: React.FC = () => {
   const { user, signOut, changePassword, provider } = useAuth();
@@ -37,7 +38,18 @@ export const InstitutionalHeader: React.FC = () => {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
+  const mobileNavOpen = mobileNavPath === location.pathname;
+  const notifPresence = usePresence(notifOpen, 140);
+  const menuPresence = usePresence(menuOpen, 140);
+  const mobileNavPresence = usePresence(mobileNavOpen, 170);
+  const setMobileNavOpen = (next: React.SetStateAction<boolean>) => {
+    setMobileNavPath((prev) => {
+      const current = prev === location.pathname;
+      const resolved = typeof next === 'function' ? next(current) : next;
+      return resolved ? location.pathname : null;
+    });
+  };
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [currentPwd, setCurrentPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -99,14 +111,10 @@ export const InstitutionalHeader: React.FC = () => {
   }, [menuOpen]);
 
   useEffect(() => {
-    setMobileNavOpen(false);
-  }, [location.pathname]);
-
-  useEffect(() => {
     if (!mobileNavOpen) return;
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setMobileNavOpen(false);
+        setMobileNavPath(null);
         mobileMenuTriggerRef.current?.focus();
       }
     };
@@ -243,7 +251,7 @@ export const InstitutionalHeader: React.FC = () => {
               <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-sky">
                 Portal Unificado
               </span>
-              <span className="text-xs font-medium text-white/85">
+              <span className="text-xs font-medium text-white/90 tracking-[0.01em]">
                 Atividades &amp; Ferramentas
               </span>
             </div>
@@ -261,7 +269,7 @@ export const InstitutionalHeader: React.FC = () => {
                 className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                   isActive('/')
                     ? 'bg-white/18 text-white shadow-xs'
-                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                    : 'text-white/90 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <Home size={15} aria-hidden="true" />
@@ -275,7 +283,7 @@ export const InstitutionalHeader: React.FC = () => {
                   className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                     isActive('/decater')
                       ? 'bg-white/18 text-white shadow-xs'
-                      : 'text-white/80 hover:text-white hover:bg-white/10'
+                      : 'text-white/90 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   <Building2 size={15} aria-hidden="true" />
@@ -290,7 +298,7 @@ export const InstitutionalHeader: React.FC = () => {
                   className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                     isActive('/degeo')
                       ? 'bg-white/18 text-white shadow-xs'
-                      : 'text-white/80 hover:text-white hover:bg-white/10'
+                      : 'text-white/90 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   <Globe2 size={15} aria-hidden="true" />
@@ -339,24 +347,25 @@ export const InstitutionalHeader: React.FC = () => {
                     <Bell size={17} aria-hidden="true" />
                   )}
                   {unreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs tabular-nums">
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-status-danger-solid text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs tabular-nums">
                       {unreadCount > 9 ? '9+' : unreadCount}
                     </span>
                   )}
                 </button>
 
-                {notifOpen && (
+                {notifPresence.present && (
                   <div
                     role="dialog"
                     aria-label="Minhas tarefas e notificações"
-                    className="fixed inset-x-3 top-[calc(var(--portal-header-h)+0.5rem)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 bg-white text-slate-800 rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50 animate-popover-in"
+                    data-state={notifPresence.state}
+                    className="fixed inset-x-3 top-[calc(var(--portal-header-h)+0.5rem)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 bg-white/98 backdrop-blur-md text-slate-800 rounded-2xl border border-slate-900/10 overflow-hidden z-50 ui-popover"
                   >
                     <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-extrabold text-slate-900">
                           Minhas Tarefas ({assignedTasks.length})
                         </p>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-[11px] text-slate-600">
                           Tarefas abertas direcionadas para você
                         </p>
                       </div>
@@ -375,12 +384,12 @@ export const InstitutionalHeader: React.FC = () => {
                     {browserPermission !== 'unsupported' && (
                       <div className="px-4 py-2.5 border-b border-slate-200 bg-blue-50/55">
                         {browserPermission === 'granted' ? (
-                          <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-700">
+                          <div className="flex items-center gap-2 text-[11px] font-bold text-status-success">
                             <Check size={14} aria-hidden="true" />
                             <span>Alertas no Windows e navegador ativados</span>
                           </div>
                         ) : browserPermission === 'denied' ? (
-                          <p className="text-[11px] text-amber-800 leading-snug">
+                          <p className="text-[11px] text-status-warning leading-snug">
                             Alertas bloqueados no navegador. Libere em{' '}
                             <strong>Configurações do site → Notificações</strong> para receber avisos no Windows.
                           </p>
@@ -405,11 +414,11 @@ export const InstitutionalHeader: React.FC = () => {
                     <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
                       {assignedTasks.length === 0 ? (
                         <div className="px-4 py-8 text-center">
-                          <Bell size={22} className="mx-auto text-slate-300" aria-hidden="true" />
+                          <Bell size={22} className="mx-auto text-slate-400" aria-hidden="true" />
                           <p className="text-xs font-bold text-slate-700 mt-2">
                             Nenhuma tarefa pendente
                           </p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <p className="text-[11px] text-slate-600 mt-0.5">
                             Quando a Diretoria atribuir uma tarefa, ela aparecerá aqui.
                           </p>
                         </div>
@@ -447,7 +456,7 @@ export const InstitutionalHeader: React.FC = () => {
                                     {statusMeta.label}
                                   </span>
                                 </span>
-                                <span className="text-[10px] font-mono text-slate-500">
+                                <span className="text-[10px] font-mono text-slate-600 tabular-nums">
                                   {task.data ? task.data.split('-').reverse().join('/') : ''}
                                 </span>
                               </div>
@@ -455,7 +464,7 @@ export const InstitutionalHeader: React.FC = () => {
                                 {task.atividade}
                               </p>
                               {(task.numero || task.origem) && (
-                                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                <p className="text-[11px] text-slate-600 mt-0.5 truncate">
                                   {[task.origem, task.numero].filter(Boolean).join(' • ')}
                                 </p>
                               )}
@@ -507,12 +516,13 @@ export const InstitutionalHeader: React.FC = () => {
                   />
                 </button>
 
-                {menuOpen && (
+                {menuPresence.present && (
                   <div
                     ref={menuContainerRef}
                     role="menu"
+                    data-state={menuPresence.state}
                     onKeyDown={handleUserMenuKeyDown}
-                    className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50 animate-popover-in"
+                    className="absolute right-0 mt-2 w-64 bg-white/98 backdrop-blur-md text-slate-800 rounded-2xl border border-slate-900/10 overflow-hidden z-50 ui-popover"
                   >
                     <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
                       <p className="text-xs font-bold text-slate-900 truncate">{user.nome}</p>
@@ -530,7 +540,7 @@ export const InstitutionalHeader: React.FC = () => {
                           </span>
                         ))}
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-2">
+                      <p className="text-[11px] text-slate-600 mt-2">
                         Ambiente:{' '}
                         <strong className="font-semibold text-slate-700">
                           {provider === 'firebase' ? 'Firebase (Produção)' : 'Local (Demonstração)'}
@@ -553,7 +563,7 @@ export const InstitutionalHeader: React.FC = () => {
                         type="button"
                         role="menuitem"
                         onClick={handleLogout}
-                        className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer"
+                        className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-status-danger hover:bg-status-danger-bg flex items-center gap-2 transition-colors cursor-pointer"
                       >
                         <LogOut size={15} aria-hidden="true" />
                         <span>Sair do Portal</span>
@@ -580,18 +590,20 @@ export const InstitutionalHeader: React.FC = () => {
         </div>
       </div>
 
-      {/* Gaveta Mobile em Overlay (não altera altura do header nem desloca sub-navs sticky) */}
-      {user && mobileNavOpen && (
+      {/* Gaveta Mobile em Overlay (interrompível, não altera altura do header) */}
+      {user && mobileNavPresence.present && (
         <>
           <div
             aria-hidden="true"
+            data-state={mobileNavPresence.state}
             onClick={() => setMobileNavOpen(false)}
-            className="md:hidden fixed inset-0 top-[var(--portal-header-h)] bg-slate-950/45 backdrop-blur-[1px] z-30 animate-backdrop-in"
+            className="md:hidden fixed inset-0 top-[var(--portal-header-h)] bg-brand-deepest/50 backdrop-blur-[2px] z-30 ui-backdrop"
           />
           <nav
             id="portal-mobile-nav"
             aria-label="Navegação mobile"
-            className="md:hidden absolute inset-x-0 top-full z-40 bg-brand-dark border-t border-white/15 border-b-2 border-b-brand-primary shadow-xl px-4 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] flex flex-col gap-1 animate-drawer-in"
+            data-state={mobileNavPresence.state}
+            className="md:hidden absolute inset-x-0 top-full z-40 bg-brand-darker/98 backdrop-blur-xl border-t border-white/15 border-b-2 border-b-brand-primary shadow-2xl px-4 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] flex flex-col gap-1 ui-drawer-top"
           >
             <Link
               to="/"
@@ -686,8 +698,8 @@ export const InstitutionalHeader: React.FC = () => {
               role={pwdFeedback.type === 'error' ? 'alert' : 'status'}
               className={`p-3 rounded-xl border text-xs font-semibold ${
                 pwdFeedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-800'
+                  ? 'bg-status-success-bg border-status-success-border text-status-success'
+                  : 'bg-status-danger-bg border-status-danger-border text-status-danger'
               }`}
             >
               {pwdFeedback.text}

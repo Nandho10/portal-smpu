@@ -205,9 +205,39 @@ export const LoginPage: React.FC = () => {
 
   return (
     <main id="main-content" tabIndex={-1} className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-surface-page outline-none">
-      {/* Painel Institucional Esquerdo — Identidade Visual PMI / Engrenagem Digital */}
-      <section className="relative hidden lg:flex lg:col-span-7 flex-col justify-between overflow-hidden bg-gradient-to-br from-brand-darker via-brand-dark to-brand-navy text-white p-12 xl:p-16">
-        {/* Grafismos Oficiais da Engrenagem Digital (Manual de Identidade Visual pág. 8 e 14) */}
+      {/* Painel Institucional Esquerdo — Cartografia Cívica de Precisão (MIV PMI) */}
+      <section className="relative hidden lg:flex lg:col-span-7 flex-col justify-between overflow-hidden bg-gradient-to-br from-brand-deepest via-brand-darker to-brand-dark text-white p-12 xl:p-16">
+        {/* Luz direcional sutil no canto superior esquerdo */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse 70% 60% at 18% 16%, rgba(39, 204, 255, 0.16), transparent 62%), radial-gradient(ellipse 55% 55% at 88% 85%, rgba(7, 90, 255, 0.22), transparent 60%)',
+          }}
+        />
+
+        {/* Malha Urbana real de Itaquaquecetuba mascarada organicamente */}
+        <img
+          src="/assets/branding/malha-urbana.svg"
+          alt=""
+          decoding="async"
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover opacity-[0.09] brightness-0 invert cartographic-mask"
+        />
+
+        {/* Contorno vetorial do Limite Municipal */}
+        <img
+          src="/assets/branding/limite-municipal.svg"
+          alt=""
+          width={500}
+          height={500}
+          decoding="async"
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute -bottom-16 -right-14 w-[420px] xl:w-[460px] h-auto opacity-[0.12] brightness-0 invert"
+        />
+
+        {/* Grafismo Oficial da Engrenagem Digital em plano discreto */}
         <img
           src="/assets/branding/engrenagem-digital-outline.webp"
           alt=""
@@ -215,20 +245,11 @@ export const LoginPage: React.FC = () => {
           height={880}
           decoding="async"
           aria-hidden="true"
-          className="pointer-events-none select-none absolute -top-28 -right-24 w-[440px] h-[440px] opacity-15 brightness-200"
-        />
-        <img
-          src="/assets/branding/engrenagem-digital-fill.webp"
-          alt=""
-          width={880}
-          height={880}
-          decoding="async"
-          aria-hidden="true"
-          className="pointer-events-none select-none absolute -bottom-36 -left-24 w-[420px] h-[420px] opacity-20"
+          className="pointer-events-none select-none absolute -top-28 -right-24 w-[400px] h-[400px] opacity-[0.11] brightness-200"
         />
 
         {/* Assinatura Conjunta Negativa no topo com margem de segurança */}
-        <div className="relative z-10 py-2">
+        <div className="relative z-10 flex items-center justify-between gap-4 py-2 choreo-meta">
           <img
             src="/assets/branding/logo-planejamento-dark.png"
             alt="Secretaria de Planejamento Urbano — Prefeitura Municipal de Itaquaquecetuba"
@@ -238,59 +259,66 @@ export const LoginPage: React.FC = () => {
             fetchPriority="high"
             className="h-14 xl:h-16 w-auto object-contain"
           />
+          <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.07] border border-white/15 font-mono text-[11px] font-medium tracking-wider text-white/80">
+            ITAQUAQUECETUBA · SP
+          </span>
         </div>
 
-        {/* Mensagem Principal */}
+        {/* Mensagem Principal com coreografia editorial em onda */}
         <div className="relative z-10 max-w-xl my-auto py-8">
-          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-brand-sky text-xs font-bold uppercase tracking-[0.12em]">
+          <span className="choreo-meta inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.09] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] text-brand-sky text-xs font-bold uppercase tracking-[0.12em]">
             <ShieldCheck size={14} aria-hidden="true" />
             <span>Acesso Restrito a Servidores</span>
           </span>
 
-          <h2 className="mt-5 text-3xl xl:text-4xl font-extrabold tracking-tight leading-tight text-white">
+          <p className="choreo-lead mt-5 font-display text-3xl xl:text-[2.65rem] font-extrabold tracking-[-0.03em] leading-[1.09] text-white">
             Portal Unificado de Atividades e Ferramentas
-          </h2>
+          </p>
 
-          <p className="mt-4 text-base text-white/80 leading-relaxed">
+          <p className="choreo-support mt-4 text-base text-white/88 leading-relaxed max-w-[56ch]">
             Ambiente integrado da Secretaria de Planejamento Urbano para controle de produtividade
             diária e acesso centralizado aos sistemas internos do município.
           </p>
 
-          <div className="mt-8 grid grid-cols-2 gap-4">
-            <div className="rounded-xl bg-white/8 border border-white/15 p-4 backdrop-blur-xs">
-              <p className="text-xs font-bold uppercase tracking-wider text-brand-sky">DECATER</p>
-              <p className="text-sm font-semibold text-white mt-1">
+          <div className="choreo-support mt-8 grid grid-cols-2 gap-4">
+            <div className="rounded-2xl bg-brand-deepest/45 border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] p-4.5 backdrop-blur-md">
+              <p className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-brand-sky">
+                DECATER
+              </p>
+              <p className="font-display text-sm font-bold tracking-tight text-white mt-1.5">
                 Departamento de Cadastro Territorial
               </p>
-              <p className="text-xs text-white/75 mt-1">
+              <p className="text-xs text-white/85 leading-relaxed mt-1">
                 Atividades cadastrais, inscrições e Censo Imobiliário (CIM).
               </p>
             </div>
-            <div className="rounded-xl bg-white/8 border border-white/15 p-4 backdrop-blur-xs">
-              <p className="text-xs font-bold uppercase tracking-wider text-brand-sky">DEGEO</p>
-              <p className="text-sm font-semibold text-white mt-1">
+            <div className="rounded-2xl bg-brand-deepest/45 border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] p-4.5 backdrop-blur-md">
+              <p className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-brand-sky">
+                DEGEO
+              </p>
+              <p className="font-display text-sm font-bold tracking-tight text-white mt-1.5">
                 Departamento de Geoprocessamento
               </p>
-              <p className="text-xs text-white/75 mt-1">
+              <p className="text-xs text-white/85 leading-relaxed mt-1">
                 Bases cartográficas, análises espaciais e ferramentas WebGIS.
               </p>
             </div>
           </div>
         </div>
 
-        <footer className="relative z-10 flex items-center justify-between text-xs text-white/75 border-t border-white/15 pt-5">
+        <footer className="relative z-10 flex items-center justify-between text-xs text-white/80 border-t border-white/15 pt-5 choreo-meta">
           <span>Prefeitura Municipal de Itaquaquecetuba</span>
-          <span className="font-semibold text-[11px] tracking-wider uppercase text-white/75">
+          <span className="font-mono font-semibold text-[11px] tracking-wider uppercase text-white/85">
             SMPU · DECATER &amp; DEGEO
           </span>
         </footer>
       </section>
 
       {/* Painel de Autenticação Direito */}
-      <section className="lg:col-span-5 flex flex-col justify-center items-center px-5 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-10 bg-white">
-        <div className="w-full max-w-md">
+      <section className="lg:col-span-5 lg:border-l lg:border-slate-900/[0.07] flex flex-col justify-center items-center px-5 py-8 lg:py-6 pb-[max(2rem,env(safe-area-inset-bottom))] lg:pb-6 sm:px-10 bg-white">
+        <div className="w-full max-w-md choreo-support">
           {/* Assinatura Conjunta Positiva (Fundo Claro — respeitando MIV_PMI.pdf) */}
-          <div className="mb-8 flex flex-col items-center text-center">
+          <div className="mb-6 lg:mb-5 flex flex-col items-center text-center">
             <div className="py-3 px-2 lg:hidden">
               <img
                 src="/assets/branding/logo-planejamento-light.png"
@@ -303,7 +331,7 @@ export const LoginPage: React.FC = () => {
               />
             </div>
             <div className="h-px w-24 bg-slate-200 my-4 lg:hidden" aria-hidden="true" />
-            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-[-0.025em]">
               {mode === 'register'
                 ? 'Solicitar Cadastro de Servidor'
                 : mode === 'reset'
@@ -323,28 +351,34 @@ export const LoginPage: React.FC = () => {
             <div
               role="group"
               aria-label="Modo de acesso"
-              className="mb-5 grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200"
+              className="relative mb-5 grid grid-cols-2 p-1 rounded-xl bg-surface-subtle border border-slate-900/[0.08]"
             >
+              {/* Pill deslizante contínua (compositor-only translateX) */}
+              <span
+                aria-hidden="true"
+                style={{
+                  transform: mode === 'register' ? 'translateX(100%)' : 'translateX(0%)',
+                }}
+                className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-white border border-slate-900/[0.06] shadow-[0_1px_3px_rgba(3,23,64,0.08)] sliding-indicator"
+              />
               <button
                 type="button"
+                data-no-press="true"
                 aria-pressed={mode === 'login'}
                 onClick={() => switchMode('login')}
-                className={`min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                  mode === 'login'
-                    ? 'bg-white text-brand-dark shadow-xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900'
+                className={`relative z-10 min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  mode === 'login' ? 'text-brand-dark' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Já tenho acesso
               </button>
               <button
                 type="button"
+                data-no-press="true"
                 aria-pressed={mode === 'register'}
                 onClick={() => switchMode('register')}
-                className={`min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-                  mode === 'register'
-                    ? 'bg-white text-brand-dark shadow-xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900'
+                className={`relative z-10 min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                  mode === 'register' ? 'text-brand-dark' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <UserPlus size={14} aria-hidden="true" />
@@ -357,11 +391,11 @@ export const LoginPage: React.FC = () => {
             <div
               role="status"
               aria-live="polite"
-              className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-start gap-2.5"
+              className="mb-5 p-3.5 rounded-xl bg-status-success-bg border border-status-success-border text-status-success text-xs font-medium flex items-start gap-2.5"
             >
               <CheckCircle2
                 size={16}
-                className="shrink-0 mt-0.5 text-emerald-600"
+                className="shrink-0 mt-0.5 text-status-success-solid"
                 aria-hidden="true"
               />
               <span>{successMessage}</span>
@@ -371,9 +405,9 @@ export const LoginPage: React.FC = () => {
           {errorMessage && (
             <div
               role="alert"
-              className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-start gap-2.5"
+              className="mb-5 p-3.5 rounded-xl bg-status-danger-bg border border-status-danger-border text-status-danger text-xs font-medium flex items-start gap-2.5"
             >
-              <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600" aria-hidden="true" />
+              <AlertCircle size={16} className="shrink-0 mt-0.5 text-status-danger-solid" aria-hidden="true" />
               <span>{errorMessage}</span>
             </div>
           )}
@@ -523,7 +557,7 @@ export const LoginPage: React.FC = () => {
                       onChange={(e) => setRememberMe(e.target.checked)}
                       className="w-4 h-4 rounded border-slate-300 accent-brand-primary cursor-pointer"
                     />
-                    <span>Lembrar de mim neste computador (manter conectado)</span>
+                    <span>Manter conectado neste computador</span>
                   </label>
                 )}
               </div>
@@ -551,13 +585,25 @@ export const LoginPage: React.FC = () => {
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Repita a senha cadastrada"
-                      className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
+                      className="w-full min-h-[44px] pl-10 pr-12 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-500 transition-colors"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                      className="absolute inset-y-0 right-0 min-w-[44px] px-3 flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff size={17} aria-hidden="true" />
+                      ) : (
+                        <Eye size={17} aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2">
-                  <Clock size={15} className="text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="rounded-xl bg-status-warning-bg border border-status-warning-border px-3.5 py-2.5 text-xs text-status-warning-strong flex items-start gap-2">
+                  <Clock size={15} className="text-status-warning shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     O acesso ao portal fica condicionado ao aceite do <strong>Diretor</strong>, que
                     definirá seu nível de permissão e departamento(s).
@@ -569,7 +615,7 @@ export const LoginPage: React.FC = () => {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[46px] mt-2 rounded-xl bg-brand-dark hover:bg-brand-darker disabled:opacity-60 text-white text-sm font-bold shadow-sm hover:shadow-md flex items-center justify-center gap-2 transition-[background-color,box-shadow] cursor-pointer"
+              className="w-full min-h-[46px] mt-2 rounded-xl bg-brand-dark hover:bg-brand-primary disabled:opacity-60 text-white text-sm font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_10px_24px_-8px_rgba(6,55,152,0.5)] flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 cursor-pointer"
             >
               {submitting ? (
                 <>
@@ -587,10 +633,15 @@ export const LoginPage: React.FC = () => {
                   <UserPlus size={17} aria-hidden="true" />
                   <span>Solicitar Cadastro</span>
                 </>
+              ) : mode === 'reset' ? (
+                <>
+                  <Mail size={17} aria-hidden="true" />
+                  <span>Enviar link de recuperação</span>
+                </>
               ) : (
                 <>
                   <KeyRound size={17} aria-hidden="true" />
-                  <span>{mode === 'reset' ? 'Enviar link de recuperação' : 'Acessar Portal'}</span>
+                  <span>Acessar Portal</span>
                 </>
               )}
             </button>
@@ -639,7 +690,7 @@ export const LoginPage: React.FC = () => {
                       <p className="text-[11px] font-semibold text-brand-dark mt-0.5">
                         {scopeLabel}
                       </p>
-                      <p className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
+                      <p className="text-[10px] font-mono text-slate-600 truncate mt-0.5">
                         {demo.email}
                       </p>
                     </button>
@@ -649,7 +700,7 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
-          <p className="mt-6 text-center text-xs text-slate-500">
+          <p className="mt-6 text-center text-xs text-slate-600">
             Problemas no acesso? Solicite ativação ou alteração de permissões ao administrador da
             SMPU.
           </p>

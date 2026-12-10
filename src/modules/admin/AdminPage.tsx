@@ -40,6 +40,7 @@ import {
 } from '../../core/types';
 import { ConfirmDialog, Modal } from '../../shared/components/Modal';
 import { ToolBrandBadge } from '../../shared/components/ToolIcon';
+import { useSlidingIndicator } from '../../shared/hooks/useSlidingIndicator';
 import { parseValidDate } from '../../shared/utils/date';
 import { isSafeToolTarget } from '../../shared/utils/safeUrl';
 
@@ -110,7 +111,10 @@ export const AdminPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab: AdminTab = searchParams.get('tab') === 'tools' ? 'tools' : 'users';
-  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
+  const [localTab, setLocalTab] = useState<AdminTab>(initialTab);
+  const urlTabParam = searchParams.get('tab');
+  const activeTab: AdminTab =
+    urlTabParam === 'tools' ? 'tools' : urlTabParam === 'users' ? 'users' : localTab;
 
   // Estado de Usuários
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -122,6 +126,7 @@ export const AdminPage: React.FC = () => {
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [userForm, setUserForm] = useState<UserFormState>(EMPTY_USER_FORM);
   const [savingUser, setSavingUser] = useState(false);
+  const savingUserRef = useRef(false);
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<UserProfile | null>(null);
@@ -130,6 +135,7 @@ export const AdminPage: React.FC = () => {
   const [toolModalOpen, setToolModalOpen] = useState(false);
   const [toolForm, setToolForm] = useState<ToolFormState>(EMPTY_TOOL_FORM);
   const [savingTool, setSavingTool] = useState(false);
+  const savingToolRef = useRef(false);
   const [busyToolId, setBusyToolId] = useState<string | null>(null);
   const [confirmDeleteToolId, setConfirmDeleteToolId] = useState<string | null>(null);
   const [toolDeptFilter, setToolDeptFilter] = useState<'all' | DepartmentId>('all');
@@ -155,14 +161,8 @@ export const AdminPage: React.FC = () => {
     }, 4500);
   }, []);
 
-  useEffect(() => {
-    const param = searchParams.get('tab');
-    if (param === 'tools') setActiveTab('tools');
-    else if (param === 'users') setActiveTab('users');
-  }, [searchParams]);
-
   const switchTab = (tab: AdminTab) => {
-    setActiveTab(tab);
+    setLocalTab(tab);
     setSearchParams({ tab }, { replace: true });
   };
 
@@ -182,8 +182,26 @@ export const AdminPage: React.FC = () => {
   }, [showToast]);
 
   useEffect(() => {
-    loadUsers();
-  }, [loadUsers]);
+    let active = true;
+    portalBackend.users
+      .list()
+      .then((list) => {
+        if (!active) return;
+        setUsers(list);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : 'Erro ao listar usuários.';
+        setUsersLoadError(msg);
+        showToast('error', msg);
+      })
+      .finally(() => {
+        if (active) setLoadingUsers(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
 
   const pendingUsers = useMemo(
     () =>
@@ -295,13 +313,14 @@ export const AdminPage: React.FC = () => {
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser) return;
+    if (!currentUser || savingUserRef.current) return;
 
     if (userForm.role !== 'admin' && userForm.departments.length === 0) {
       showToast('error', 'Selecione pelo menos um departamento (DECATER e/ou DEGEO).');
       return;
     }
 
+    savingUserRef.current = true;
     setSavingUser(true);
     try {
       if (userForm.uid) {
@@ -363,6 +382,7 @@ export const AdminPage: React.FC = () => {
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao salvar usuário.');
     } finally {
+      savingUserRef.current = false;
       setSavingUser(false);
     }
   };
@@ -489,6 +509,7 @@ export const AdminPage: React.FC = () => {
 
   const handleSaveTool = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingToolRef.current) return;
     const cleanSlug = toolForm.slug
       .trim()
       .toLowerCase()
@@ -511,6 +532,7 @@ export const AdminPage: React.FC = () => {
       return;
     }
 
+    savingToolRef.current = true;
     setSavingTool(true);
     try {
       const primaryDept = toolForm.departments[0] ?? toolForm.departmentId;
@@ -535,6 +557,7 @@ export const AdminPage: React.FC = () => {
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao salvar ferramenta.');
     } finally {
+      savingToolRef.current = false;
       setSavingTool(false);
     }
   };
@@ -557,59 +580,84 @@ export const AdminPage: React.FC = () => {
     }
   };
 
+  const adminTabsRef = useRef<HTMLDivElement>(null);
+  const adminTabIndicator = useSlidingIndicator(adminTabsRef, `${activeTab}:${users.length}:${tools.length}`);
+
   return (
     <PortalShell>
       {/* Cabeçalho da Área Admin */}
-      <div className="bg-brand-darker text-white border-b border-white/15">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="relative overflow-hidden bg-gradient-to-r from-brand-deepest via-brand-darker to-brand-dark text-white border-b border-white/15">
+        <img
+          src="/assets/branding/limite-municipal.svg"
+          alt=""
+          width={500}
+          height={500}
+          decoding="async"
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute -right-10 -top-12 w-60 h-auto opacity-[0.12] brightness-0 invert"
+        />
+        <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-6 py-5 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/12 border border-white/20 text-[11px] font-extrabold uppercase tracking-[0.14em] text-brand-sky">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.11] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-brand-sky">
               <ShieldCheck size={13} aria-hidden="true" />
               <span>Administração &amp; RBAC</span>
             </span>
-            <h1 className="mt-2 text-xl sm:text-2xl font-extrabold tracking-tight">
+            <h1 className="mt-2 text-xl sm:text-2xl font-extrabold tracking-[-0.025em]">
               Painel Administrativo do Portal SMPU
             </h1>
-            <p className="text-xs sm:text-sm text-white/80 mt-0.5">
+            <p className="text-xs sm:text-sm text-white/85 leading-relaxed max-w-[65ch] mt-0.5">
               Gerencie servidores, alocações departamentais (DECATER / DEGEO) e o catálogo modular
               de ferramentas.
             </p>
           </div>
 
-          <span className="self-start sm:self-center inline-flex items-center px-3 py-1.5 rounded-lg bg-white/10 border border-white/20 text-xs font-semibold text-white/90">
-            Backend ativo:{' '}
-            <strong className="ml-1 text-brand-sky uppercase">
+          <span className="self-start sm:self-center inline-flex items-center px-3 py-1.5 rounded-lg bg-white/[0.09] border border-white/15 font-mono text-[11px] font-semibold text-white/90">
+            Backend:{' '}
+            <strong className="ml-1.5 text-brand-sky uppercase">
               {provider === 'firebase' ? 'Firebase (Auth + Firestore)' : 'Local (Demo)'}
             </strong>
           </span>
         </div>
       </div>
 
-      {/* Abas */}
-      <div className="bg-white border-b border-slate-200 sticky top-[var(--portal-header-h)] z-30">
+      {/* Abas Translúcidas com Indicador Deslizante */}
+      <div className="surface-glass-nav sticky top-[var(--portal-header-h)] z-30">
         <div
+          ref={adminTabsRef}
           role="tablist"
           aria-label="Seções do painel administrativo"
-          className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto scroll-px-4 pt-2 -mb-px"
+          className="relative max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto scroll-px-4 pt-1.5"
         >
+          {adminTabIndicator.ready && (
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${adminTabIndicator.left}px, 0, 0)`,
+                width: `${adminTabIndicator.width}px`,
+              }}
+              className="pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-brand-primary sliding-indicator"
+            />
+          )}
           <button
             type="button"
             role="tab"
             id="admin-tab-users"
+            data-no-press="true"
+            data-active={activeTab === 'users' ? 'true' : undefined}
             tabIndex={activeTab === 'users' ? 0 : -1}
             aria-selected={activeTab === 'users'}
             aria-controls="admin-panel-users"
             onClick={() => switchTab('users')}
             onKeyDown={(e) => handleAdminTabKeyDown(e, 'users')}
-            className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-lg transition-colors cursor-pointer ${
               activeTab === 'users'
-                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
+                ? 'text-brand-dark'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.03]'
             }`}
           >
             <Users size={15} aria-hidden="true" />
             <span>Usuários e Permissões</span>
-            <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] tabular-nums">
+            <span className="px-1.5 py-0.5 rounded-full bg-surface-subtle text-slate-700 font-mono text-[11px] tabular-nums">
               {users.length}
             </span>
           </button>
@@ -618,20 +666,22 @@ export const AdminPage: React.FC = () => {
             type="button"
             role="tab"
             id="admin-tab-tools"
+            data-no-press="true"
+            data-active={activeTab === 'tools' ? 'true' : undefined}
             tabIndex={activeTab === 'tools' ? 0 : -1}
             aria-selected={activeTab === 'tools'}
             aria-controls="admin-panel-tools"
             onClick={() => switchTab('tools')}
             onKeyDown={(e) => handleAdminTabKeyDown(e, 'tools')}
-            className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-lg transition-colors cursor-pointer ${
               activeTab === 'tools'
-                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
+                ? 'text-brand-dark'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.03]'
             }`}
           >
             <Wrench size={15} aria-hidden="true" />
             <span>Catálogo de Ferramentas</span>
-            <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] tabular-nums">
+            <span className="px-1.5 py-0.5 rounded-full bg-surface-subtle text-slate-700 font-mono text-[11px] tabular-nums">
               {tools.length}
             </span>
           </button>
@@ -645,8 +695,8 @@ export const AdminPage: React.FC = () => {
             aria-live="polite"
             className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
               feedback.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-rose-50 border-rose-200 text-rose-800'
+                ? 'bg-status-success-bg border-status-success-border text-status-success'
+                : 'bg-status-danger-bg border-status-danger-border text-status-danger'
             }`}
           >
             <span>{feedback.text}</span>
@@ -669,65 +719,60 @@ export const AdminPage: React.FC = () => {
             aria-labelledby="admin-tab-users"
             className="space-y-5 animate-fade-up"
           >
-            {/* Faixa de Resumo Compacta */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            {/* Faixa de Métricas Unificada */}
+            <div className="surface-card rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-slate-900/[0.06]">
               <button
                 type="button"
                 onClick={() =>
                   setStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'))
                 }
                 aria-pressed={statusFilter === 'pending'}
-                className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs transition-colors cursor-pointer ${
+                className={`relative text-left px-4 sm:px-5 py-3.5 transition-colors cursor-pointer ${
                   statusFilter === 'pending'
-                    ? 'bg-amber-50 border-amber-400'
+                    ? 'bg-status-warning-bg/90'
                     : userStats.pendentes > 0
-                      ? 'bg-amber-50/60 border-amber-300 hover:border-amber-400'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
+                      ? 'bg-status-warning-bg/50 hover:bg-status-warning-bg/80'
+                      : 'bg-white hover:bg-surface-page/75'
                 }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-                    <Clock size={16} aria-hidden="true" />
-                  </div>
-                  <p className="text-xs font-bold text-slate-700 truncate">Pendentes</p>
-                </div>
-                <p className="text-lg sm:text-xl font-extrabold text-amber-900 tabular-nums shrink-0">
+                {statusFilter === 'pending' && (
+                  <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2.5px] bg-status-warning-dot" />
+                )}
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+                  <Clock size={13} className="text-status-warning shrink-0" aria-hidden="true" />
+                  <span>Pendentes</span>
+                </p>
+                <p className="font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-status-warning-strong tabular-nums mt-0.5">
                   {userStats.pendentes}
                 </p>
               </button>
 
-              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                    <ShieldCheck size={16} aria-hidden="true" />
-                  </div>
-                  <p className="text-xs font-bold text-slate-700 truncate">Contas Ativas</p>
-                </div>
-                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+              <div className="bg-white px-4 sm:px-5 py-3.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+                  <ShieldCheck size={13} className="text-status-success shrink-0" aria-hidden="true" />
+                  <span>Contas Ativas</span>
+                </p>
+                <p className="font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
                   {userStats.ativos}
                 </p>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-50 text-brand-primary flex items-center justify-center shrink-0">
-                    <Building2 size={16} aria-hidden="true" />
-                  </div>
-                  <p className="text-xs font-bold text-slate-700 truncate">DECATER</p>
-                </div>
-                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+              <div className="bg-white px-4 sm:px-5 py-3.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+                  <Building2 size={13} className="text-brand-primary shrink-0" aria-hidden="true" />
+                  <span>DECATER</span>
+                </p>
+                <p className="font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
                   {userStats.decater}
                 </p>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
-                    <Globe2 size={16} aria-hidden="true" />
-                  </div>
-                  <p className="text-xs font-bold text-slate-700 truncate">DEGEO</p>
-                </div>
-                <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
+              <div className="bg-white px-4 sm:px-5 py-3.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+                  <Globe2 size={13} className="text-brand-dark shrink-0" aria-hidden="true" />
+                  <span>DEGEO</span>
+                </p>
+                <p className="font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
                   {userStats.degeo}
                 </p>
               </div>
@@ -737,21 +782,21 @@ export const AdminPage: React.FC = () => {
             {pendingUsers.length > 0 && (
               <section
                 aria-label="Solicitações de cadastro aguardando aprovação do diretor"
-                className="bg-amber-50/80 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs"
+                className="bg-status-warning-bg/85 border border-status-warning-border rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-start gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-xl bg-status-warning-subtle border border-status-warning-border text-status-warning flex items-center justify-center shrink-0">
                       <Clock size={18} aria-hidden="true" />
                     </div>
                     <div>
-                      <h2 className="text-sm font-extrabold text-amber-950 flex items-center gap-2 flex-wrap">
+                      <h2 className="text-sm font-extrabold text-status-warning-strong flex items-center gap-2 flex-wrap">
                         <span>Solicitações Aguardando Aprovação do Diretor</span>
-                        <span className="px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950 text-[11px] font-extrabold tabular-nums">
+                        <span className="px-2 py-0.5 rounded-full bg-status-warning-subtle border border-status-warning-border text-status-warning-strong text-[11px] font-extrabold tabular-nums">
                           {pendingUsers.length}
                         </span>
                       </h2>
-                      <p className="text-xs text-amber-900 mt-0.5">
+                      <p className="text-xs text-status-warning mt-0.5">
                         Analise o tipo de servidor informado e defina o nível de acesso e
                         departamentos antes de liberar o login.
                       </p>
@@ -759,7 +804,7 @@ export const AdminPage: React.FC = () => {
                   </div>
                 </div>
 
-                <ul className="divide-y divide-amber-200/80 bg-white rounded-xl border border-amber-200 overflow-hidden">
+                <ul className="divide-y divide-status-warning-border/70 bg-white rounded-xl border border-status-warning-border overflow-hidden">
                   {pendingUsers.map((req) => {
                     const parsedCreated = parseValidDate(req.createdAt);
                     const createdLabel = parsedCreated
@@ -782,7 +827,7 @@ export const AdminPage: React.FC = () => {
                           <p className="text-xs text-slate-600 font-mono truncate mt-0.5">
                             {req.email}
                             {createdLabel && (
-                              <span className="font-sans text-slate-500">
+                              <span className="font-sans text-slate-600">
                                 {' '}
                                 · solicitado em {createdLabel}
                               </span>
@@ -804,7 +849,7 @@ export const AdminPage: React.FC = () => {
                             type="button"
                             disabled={busyUserUid === req.uid}
                             onClick={() => setRejectTarget(req)}
-                            className="inline-flex items-center gap-1.5 min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 disabled:opacity-50 text-rose-700 text-xs font-bold transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[42px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-status-danger-border bg-white hover:bg-status-danger-bg disabled:opacity-50 text-status-danger text-xs font-bold transition-colors cursor-pointer"
                           >
                             <UserX size={14} aria-hidden="true" />
                             <span>Recusar</span>
@@ -818,7 +863,7 @@ export const AdminPage: React.FC = () => {
             )}
 
             {/* Tabela de Usuários */}
-            <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <section className="surface-card rounded-2xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div className="flex flex-1 items-center gap-2.5 flex-wrap">
                   <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -827,7 +872,7 @@ export const AdminPage: React.FC = () => {
                     </label>
                     <Search
                       size={15}
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
                       aria-hidden="true"
                     />
                     <input
@@ -890,7 +935,7 @@ export const AdminPage: React.FC = () => {
                   role="alert"
                   className="py-16 px-6 text-center flex flex-col items-center gap-2.5"
                 >
-                  <AlertCircle size={32} className="text-rose-600" aria-hidden="true" />
+                  <AlertCircle size={32} className="text-status-danger-solid" aria-hidden="true" />
                   <h3 className="text-sm font-bold text-slate-900">
                     Erro ao carregar lista de servidores
                   </h3>
@@ -906,7 +951,7 @@ export const AdminPage: React.FC = () => {
                 </div>
               ) : filteredUsers.length === 0 ? (
                 <div className="py-14 px-6 text-center">
-                  <Users size={32} className="mx-auto text-slate-300" aria-hidden="true" />
+                  <Users size={32} className="mx-auto text-slate-500" aria-hidden="true" />
                   <h3 className="mt-3 text-sm font-bold text-slate-800">
                     Nenhum servidor encontrado
                   </h3>
@@ -923,7 +968,7 @@ export const AdminPage: React.FC = () => {
                         setDeptFilter('all');
                         setStatusFilter('all');
                       }}
-                      className="mt-4 inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                      className="mt-4 inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                     >
                       <X size={14} aria-hidden="true" />
                       <span>Limpar filtros</span>
@@ -951,7 +996,7 @@ export const AdminPage: React.FC = () => {
                                   </span>
                                 )}
                               </p>
-                              <p className="text-xs text-slate-500 font-mono truncate mt-0.5">
+                              <p className="text-xs text-slate-600 font-mono truncate mt-0.5">
                                 {item.email}
                               </p>
                             </div>
@@ -959,19 +1004,19 @@ export const AdminPage: React.FC = () => {
                             <span
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
                                 item.active
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  ? 'bg-status-success-bg text-status-success border border-status-success-border'
                                   : item.approvalStatus === 'pending'
-                                    ? 'bg-amber-50 text-amber-900 border border-amber-300'
-                                    : 'bg-rose-50 text-rose-800 border border-rose-200'
+                                    ? 'bg-status-warning-bg text-status-warning border border-status-warning-border'
+                                    : 'bg-status-danger-bg text-status-danger border border-status-danger-border'
                               }`}
                             >
                               <span
                                 className={`w-1.5 h-1.5 rounded-full ${
                                   item.active
-                                    ? 'bg-emerald-500'
+                                    ? 'bg-status-success-dot'
                                     : item.approvalStatus === 'pending'
-                                      ? 'bg-amber-500'
-                                      : 'bg-rose-500'
+                                      ? 'bg-status-warning-dot'
+                                      : 'bg-status-danger-dot'
                                 }`}
                               />
                               {item.active
@@ -1035,7 +1080,7 @@ export const AdminPage: React.FC = () => {
                                   type="button"
                                   disabled={busyUserUid === item.uid}
                                   onClick={() => handleDeleteUser(item.uid)}
-                                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-600 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-status-danger-solid hover:bg-status-danger-solid-hover disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                                 >
                                   {busyUserUid === item.uid ? 'Excluindo...' : 'Confirmar Exclusão'}
                                 </button>
@@ -1063,7 +1108,7 @@ export const AdminPage: React.FC = () => {
                                       type="button"
                                       disabled={busyUserUid === item.uid}
                                       onClick={() => handleToggleActive(item)}
-                                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-amber-50 disabled:opacity-50 text-xs font-semibold text-slate-700 hover:text-amber-800 cursor-pointer"
+                                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-status-warning-bg disabled:opacity-50 text-xs font-semibold text-slate-700 hover:text-status-warning cursor-pointer"
                                     >
                                       <Power size={14} aria-hidden="true" />
                                       <span>{item.active ? 'Desativar' : 'Reativar'}</span>
@@ -1072,7 +1117,7 @@ export const AdminPage: React.FC = () => {
                                       type="button"
                                       onClick={() => setConfirmDeleteUid(item.uid)}
                                       aria-label={`Excluir ${item.nome}`}
-                                      className="min-w-[40px] min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer"
+                                      className="min-w-[40px] min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-status-danger-bg text-slate-600 hover:text-status-danger inline-flex items-center justify-center cursor-pointer"
                                     >
                                       <Trash2 size={15} aria-hidden="true" />
                                     </button>
@@ -1116,7 +1161,7 @@ export const AdminPage: React.FC = () => {
                                   </span>
                                 )}
                               </p>
-                              <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                              <p className="text-[11px] text-slate-600 font-mono mt-0.5">
                                 {item.email}
                               </p>
                             </td>
@@ -1130,7 +1175,7 @@ export const AdminPage: React.FC = () => {
                               <p className="font-mono text-slate-700 font-semibold">
                                 {item.matricula || '—'}
                               </p>
-                              <p className="text-[11px] text-slate-500">{item.cargo || '—'}</p>
+                              <p className="text-[11px] text-slate-600">{item.cargo || '—'}</p>
                             </td>
 
                             <td className="px-4 py-3.5 whitespace-nowrap">
@@ -1171,19 +1216,19 @@ export const AdminPage: React.FC = () => {
                               <span
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
                                   item.active
-                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                    ? 'bg-status-success-bg text-status-success border border-status-success-border'
                                     : item.approvalStatus === 'pending'
-                                      ? 'bg-amber-50 text-amber-900 border border-amber-300'
-                                      : 'bg-rose-50 text-rose-800 border border-rose-200'
+                                      ? 'bg-status-warning-bg text-status-warning border border-status-warning-border'
+                                      : 'bg-status-danger-bg text-status-danger border border-status-danger-border'
                                 }`}
                               >
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full ${
                                     item.active
-                                      ? 'bg-emerald-500'
+                                      ? 'bg-status-success-dot'
                                       : item.approvalStatus === 'pending'
-                                        ? 'bg-amber-500'
-                                        : 'bg-rose-500'
+                                        ? 'bg-status-warning-dot'
+                                        : 'bg-status-danger-dot'
                                   }`}
                                 />
                                 {item.active
@@ -1203,7 +1248,7 @@ export const AdminPage: React.FC = () => {
                                     type="button"
                                     disabled={busyUserUid === item.uid}
                                     onClick={() => handleDeleteUser(item.uid)}
-                                    className="px-2.5 py-1 rounded-md bg-rose-600 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
+                                    className="px-2.5 py-1 rounded-md bg-status-danger-solid hover:bg-status-danger-solid-hover disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
                                   >
                                     {busyUserUid === item.uid ? 'Excluindo...' : 'Excluir'}
                                   </button>
@@ -1232,7 +1277,7 @@ export const AdminPage: React.FC = () => {
                                         type="button"
                                         disabled={busyUserUid === item.uid}
                                         onClick={() => handleToggleActive(item)}
-                                        className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
+                                        className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-status-warning hover:bg-status-warning-bg disabled:opacity-50 cursor-pointer"
                                         title={item.active ? 'Desativar conta' : 'Reativar conta'}
                                         aria-label={
                                           item.active
@@ -1245,7 +1290,7 @@ export const AdminPage: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={() => setConfirmDeleteUid(item.uid)}
-                                        className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                        className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-status-danger hover:bg-status-danger-bg cursor-pointer"
                                         title="Excluir servidor"
                                         aria-label={`Excluir ${item.nome}`}
                                       >
@@ -1331,8 +1376,8 @@ export const AdminPage: React.FC = () => {
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                               tool.enabled
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                ? 'bg-status-success-bg text-status-success border border-status-success-border'
+                                : 'bg-status-neutral-bg text-status-neutral border border-status-neutral-border'
                             }`}
                           >
                             {tool.enabled ? 'Ativa' : 'Desativada'}
@@ -1342,7 +1387,7 @@ export const AdminPage: React.FC = () => {
                           {tool.name}
                         </h3>
                         <p className="text-xs text-slate-600 mt-1">{tool.description}</p>
-                        <p className="text-[11px] font-mono text-slate-500 mt-2 truncate">
+                        <p className="text-[11px] font-mono text-slate-600 mt-2 truncate">
                           Destino: {tool.routeOrUrl || '(URL não definida)'}
                         </p>
                       </div>
@@ -1356,7 +1401,7 @@ export const AdminPage: React.FC = () => {
                         Departamentos:
                       </span>
                       {!tool.enabled && (
-                        <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                        <span className="text-[11px] font-semibold text-status-warning bg-status-warning-bg border border-status-warning-border px-1.5 py-0.5 rounded">
                           Inativa globalmente
                         </span>
                       )}
@@ -1460,7 +1505,7 @@ export const AdminPage: React.FC = () => {
                                 setBusyToolId(null);
                               }
                             }}
-                            className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-600 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                            className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg bg-status-danger-solid hover:bg-status-danger-solid-hover disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                           >
                             Confirmar Exclusão
                           </button>
@@ -1468,7 +1513,7 @@ export const AdminPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteToolId(tool.id)}
-                            className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                            className="touch-icon-btn min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-status-danger hover:bg-status-danger-bg cursor-pointer"
                             aria-label={`Excluir ferramenta ${tool.name}`}
                           >
                             <Trash2 size={14} aria-hidden="true" />
@@ -1536,8 +1581,8 @@ export const AdminPage: React.FC = () => {
       >
         <div className="space-y-4">
           {userForm.isApprovalFlow && userForm.requestedDiretor && (
-            <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs text-amber-950 flex items-start gap-2">
-              <AlertCircle size={15} className="text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="rounded-xl bg-status-warning-bg border border-status-warning-border p-3 text-xs text-status-warning-strong flex items-start gap-2">
+              <AlertCircle size={15} className="text-status-warning shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 Este solicitante informou o tipo <strong>Diretor</strong>. Confirme manualmente
                 abaixo o nível de permissão (RBAC) que deseja conceder.

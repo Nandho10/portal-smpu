@@ -84,26 +84,54 @@ function fireNativeDesktopNotification(task: ActivityRecord) {
 
 export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
-  const [assignedTasks, setAssignedTasks] = useState<ActivityRecord[]>([]);
-  const [seenIds, setSeenIds] = useState<Set<string>>(() => new Set());
+  const activeUid = user?.uid ?? null;
+  const [assignedTasksState, setAssignedTasksState] = useState<{
+    uid: string | null;
+    list: ActivityRecord[];
+  }>({ uid: null, list: [] });
+  const [seenByUid, setSeenByUid] = useState<Record<string, Set<string>>>({});
   const [browserPermission, setBrowserPermission] = useState<BrowserNotificationPermission>(
     getBrowserPermission
   );
-  const [latestToast, setLatestToast] = useState<ActivityRecord | null>(null);
+  const [latestToastState, setLatestToastState] = useState<{
+    uid: string | null;
+    task: ActivityRecord | null;
+  }>({ uid: null, task: null });
 
   const knownIdsRef = useRef<Set<string>>(new Set());
   const initializedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
 
-  const triggerToast = useCallback((task: ActivityRecord) => {
-    setLatestToast(task);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setLatestToast((curr) => (curr?.id === task.id ? null : curr));
-    }, 9000);
-  }, []);
+  const assignedTasks = useMemo(
+    () => (activeUid && assignedTasksState.uid === activeUid ? assignedTasksState.list : []),
+    [activeUid, assignedTasksState]
+  );
+
+  const latestToast = useMemo(
+    () => (activeUid && latestToastState.uid === activeUid ? latestToastState.task : null),
+    [activeUid, latestToastState]
+  );
+
+  const seenIds = useMemo(() => {
+    if (!activeUid) return new Set<string>();
+    return seenByUid[activeUid] ?? loadSeenIds(activeUid);
+  }, [activeUid, seenByUid]);
+
+  const triggerToast = useCallback(
+    (task: ActivityRecord) => {
+      if (!activeUid) return;
+      setLatestToastState({ uid: activeUid, task });
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setLatestToastState((curr) =>
+          curr.uid === activeUid && curr.task?.id === task.id ? { uid: activeUid, task: null } : curr
+        );
+      }, 9000);
+    },
+    [activeUid]
+  );
 
   useEffect(() => {
     return () => {
@@ -120,20 +148,11 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
     return () => window.removeEventListener('focus', syncPermission);
   }, []);
 
-  // Carrega IDs já vistos ao trocar de usuário
+  // Reinicia refs de comparação ao trocar de usuário
   useEffect(() => {
-    if (!user) {
-      setAssignedTasks([]);
-      setSeenIds(new Set());
-      knownIdsRef.current = new Set();
-      initializedRef.current = false;
-      setLatestToast(null);
-      return;
-    }
-    setSeenIds(loadSeenIds(user.uid));
     knownIdsRef.current = new Set();
     initializedRef.current = false;
-  }, [user?.uid]);
+  }, [activeUid]);
 
   // Processa lista de tarefas atribuídas ao usuário e dispara notificações para novidades em tempo real
   const handleSnapshotTasks = useCallback(
@@ -146,7 +165,7 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
       if (!initializedRef.current) {
         initializedRef.current = true;
         knownIdsRef.current = new Set(openTasks.map((t) => t.id));
-        setAssignedTasks(openTasks);
+        setAssignedTasksState({ uid: user.uid, list: openTasks });
         return;
       }
 
@@ -155,7 +174,7 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
       );
 
       knownIdsRef.current = new Set(openTasks.map((t) => t.id));
-      setAssignedTasks(openTasks);
+      setAssignedTasksState({ uid: user.uid, list: openTasks });
 
       if (newlyArrived.length > 0) {
         // Notifica cada nova tarefa atribuída em tempo real
@@ -205,12 +224,13 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
   const markTaskSeen = useCallback(
     (taskId: string) => {
       if (!user) return;
-      setSeenIds((prev) => {
-        if (prev.has(taskId)) return prev;
-        const next = new Set(prev);
+      setSeenByUid((prev) => {
+        const current = prev[user.uid] ?? loadSeenIds(user.uid);
+        if (current.has(taskId)) return prev;
+        const next = new Set(current);
         next.add(taskId);
         saveSeenIds(user.uid, next);
-        return next;
+        return { ...prev, [user.uid]: next };
       });
     },
     [user]
@@ -218,13 +238,18 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
 
   const markAllSeen = useCallback(() => {
     if (!user) return;
-    setSeenIds((prev) => {
-      const next = new Set(prev);
+    setSeenByUid((prev) => {
+      const current = prev[user.uid] ?? loadSeenIds(user.uid);
+      const next = new Set(current);
       assignedTasks.forEach((t) => next.add(t.id));
       saveSeenIds(user.uid, next);
-      return next;
+      return { ...prev, [user.uid]: next };
     });
   }, [assignedTasks, user]);
+
+  const dismissToast = useCallback(() => {
+    setLatestToastState({ uid: activeUid, task: null });
+  }, [activeUid]);
 
   const unreadIds = useMemo(() => {
     const set = new Set<string>();
@@ -244,7 +269,7 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
       markTaskSeen,
       markAllSeen,
       latestToast,
-      dismissToast: () => setLatestToast(null),
+      dismissToast,
     }),
     [
       assignedTasks,
@@ -254,6 +279,7 @@ export const TaskNotificationsProvider: React.FC<{ children: React.ReactNode }> 
       markTaskSeen,
       markAllSeen,
       latestToast,
+      dismissToast,
     ]
   );
 

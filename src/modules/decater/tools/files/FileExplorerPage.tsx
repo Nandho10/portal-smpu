@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -162,6 +162,16 @@ function generatePowerShellOneLiner(uncRoot: string): string {
   return `$d="$env:LOCALAPPDATA\\PortalSMPU"; New-Item -ItemType Directory -Force $d | Out-Null; $p="$d\\abrir-pasta.ps1"; [IO.File]::WriteAllBytes($p,[Convert]::FromBase64String('${psScriptBase64}')); New-Item -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" -Force | Out-Null; Set-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}" -Name '(default)' -Value 'URL:Portal SMPU Pasta DECATER'; New-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}" -Name 'URL Protocol' -Value '' -Force | Out-Null; Set-ItemProperty -Path "HKCU:\\Software\\Classes\\${PROTOCOL_SCHEME}\\shell\\open\\command" -Name '(default)' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \`"$p\`" \`"%1\`""; Write-Host "Ativado com sucesso!" -ForegroundColor Green`;
 }
 
+function isSafeSubpath(subpath: string): boolean {
+  if (!subpath) return false;
+  return !(
+    subpath.includes('..') ||
+    subpath.includes(':') ||
+    subpath.startsWith('\\\\') ||
+    /[&|;<>`$"'`\r\n]/.test(subpath)
+  );
+}
+
 function loadShortcuts(): FolderShortcut[] {
   try {
     const raw = localStorage.getItem(STORAGE_SHORTCUTS_KEY);
@@ -176,7 +186,8 @@ function loadShortcuts(): FolderShortcut[] {
               typeof item.id === 'string' &&
               typeof item.label === 'string' &&
               typeof item.subpath === 'string' &&
-              typeof item.description === 'string'
+              typeof item.description === 'string' &&
+              isSafeSubpath(item.subpath.trim())
           )
       );
       if (valid.length > 0) return valid;
@@ -203,6 +214,7 @@ export const FileExplorerPage: React.FC = () => {
 
   const [shortcuts, setShortcuts] = useState<FolderShortcut[]>(loadShortcuts);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
 
   // Modal de novo atalho (apenas admin)
@@ -211,6 +223,14 @@ export const FileExplorerPage: React.FC = () => {
   const [newSubpath, setNewSubpath] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [shortcutError, setShortcutError] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const persistShortcuts = (next: FolderShortcut[]) => {
     setShortcuts(next);
@@ -225,7 +245,10 @@ export const FileExplorerPage: React.FC = () => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
         setCopiedId((curr) => (curr === id ? null : curr));
       }, 2200);
     } catch {
@@ -259,12 +282,7 @@ export const FileExplorerPage: React.FC = () => {
       setShortcutError('Informe o nome da subpasta.');
       return;
     }
-    if (
-      subpath.includes('..') ||
-      subpath.includes(':') ||
-      subpath.startsWith('\\\\') ||
-      /[&|;<>`$"'`\r\n]/.test(subpath)
-    ) {
+    if (!isSafeSubpath(subpath)) {
       setShortcutError(
         'Subpasta inválida. Informe apenas o caminho relativo sem "..", ":" ou caracteres especiais.'
       );
@@ -323,7 +341,7 @@ export const FileExplorerPage: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap">
           <Link
             to={backPath}
-            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
           >
             <ArrowLeft size={14} aria-hidden="true" />
             <span>Ferramentas</span>
@@ -336,7 +354,7 @@ export const FileExplorerPage: React.FC = () => {
                 setShortcutError('');
                 setAddModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
             >
               <FolderPlus size={14} aria-hidden="true" />
               <span>Novo Atalho</span>
@@ -346,7 +364,7 @@ export const FileExplorerPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-brand-dark border border-blue-200 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-brand-dark border border-blue-200 text-xs font-bold cursor-pointer"
           >
             <HelpCircle size={14} aria-hidden="true" />
             <span>Não abriu? Configurar</span>
@@ -364,11 +382,11 @@ export const FileExplorerPage: React.FC = () => {
           return (
             <article
               key={item.id}
-              className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-brand-primary/40 transition-[box-shadow,border-color] p-6 flex flex-col justify-between gap-5"
+              className="surface-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5"
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-600 flex items-center justify-center shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-status-warning-bg border border-status-warning-border text-status-warning-solid flex items-center justify-center shrink-0">
                     <Folder size={24} aria-hidden="true" />
                   </div>
 
@@ -380,7 +398,7 @@ export const FileExplorerPage: React.FC = () => {
                       aria-label={`Copiar endereço de ${item.label}`}
                       className={`min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] px-2 rounded-lg inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                         isCopied
-                          ? 'bg-emerald-50 text-emerald-800'
+                          ? 'bg-status-success-bg text-status-success'
                           : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                       }`}
                     >
@@ -400,7 +418,7 @@ export const FileExplorerPage: React.FC = () => {
                         onClick={() => handleRemoveShortcut(item.id)}
                         title="Remover atalho"
                         aria-label={`Remover ${item.label}`}
-                        className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-status-danger hover:bg-status-danger-bg cursor-pointer"
                       >
                         <Trash2 size={14} aria-hidden="true" />
                       </button>
@@ -415,7 +433,8 @@ export const FileExplorerPage: React.FC = () => {
               <a
                 href={protocolHref}
                 data-touch-target="true"
-                className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2.5 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold transition-colors"
+                data-tactile="true"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2.5 rounded-xl bg-brand-dark hover:bg-brand-primary text-white text-xs font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition-[background-color,transform] duration-150"
               >
                 <FolderOpen size={16} aria-hidden="true" />
                 <span>Abrir Pasta</span>
@@ -448,7 +467,7 @@ export const FileExplorerPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setHelpOpen(false)}
-            className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            className="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
           >
             Fechar
           </button>
@@ -524,8 +543,8 @@ export const FileExplorerPage: React.FC = () => {
                 >
                   {copiedId === '__adv_ps__' ? (
                     <>
-                      <Check size={13} className="text-emerald-600" />
-                      <span className="text-emerald-700">Comando PowerShell copiado!</span>
+                      <Check size={13} className="text-status-success-solid" />
+                      <span className="text-status-success">Comando PowerShell copiado!</span>
                     </>
                   ) : (
                     <>
@@ -569,13 +588,13 @@ export const FileExplorerPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setAddModalOpen(false)}
-              className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              className="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-brand-dark hover:bg-brand-darker text-white text-xs font-bold cursor-pointer"
             >
               <Plus size={14} aria-hidden="true" />
               <span>Salvar Atalho</span>
@@ -587,7 +606,7 @@ export const FileExplorerPage: React.FC = () => {
           {shortcutError && (
             <div
               role="alert"
-              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold"
+              className="p-3 rounded-xl bg-status-danger-bg border border-status-danger-border text-status-danger text-xs font-semibold"
             >
               {shortcutError}
             </div>

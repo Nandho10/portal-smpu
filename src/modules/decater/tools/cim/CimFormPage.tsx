@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, CheckCircle, Loader2, RotateCcw, Copy, Trash2, Clock, X } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
@@ -17,7 +17,7 @@ import {
   setDoc,
   deleteDoc,
 } from 'firebase/firestore';
-import { invalidateCensosCache } from './censosCache';
+import { removeCensoFromCache, upsertCensosInCache } from './censosCache';
 
 const FOLHAS_OPTIONS = [
   '43211', '43212', '44342', '44344', '44362', '44364', '44431', '44432',
@@ -156,6 +156,8 @@ export default function CensoForm() {
   const autosaveBadgeTimerRef = useRef<number | null>(null);
   const postSaveTimerRef = useRef<number | null>(null);
   const areaTriggerTimerRef = useRef<number | null>(null);
+  const validationTimerRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -168,6 +170,9 @@ export default function CensoForm() {
       }
       if (areaTriggerTimerRef.current !== null) {
         window.clearTimeout(areaTriggerTimerRef.current);
+      }
+      if (validationTimerRef.current !== null) {
+        window.clearTimeout(validationTimerRef.current);
       }
     };
   }, []);
@@ -202,6 +207,19 @@ export default function CensoForm() {
   const showFormFeedback = (type: 'success' | 'error', text: string) => {
     setFormFeedback({ type, text });
   };
+
+  const scheduleValidationTrigger = useCallback(
+    (delayMs = 100) => {
+      if (validationTimerRef.current !== null) {
+        window.clearTimeout(validationTimerRef.current);
+      }
+      validationTimerRef.current = window.setTimeout(() => {
+        validationTimerRef.current = null;
+        void trigger();
+      }, delayMs);
+    },
+    [trigger]
+  );
 
   useEffect(() => {
     try {
@@ -244,7 +262,7 @@ export default function CensoForm() {
           savedDate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         );
       }
-      setTimeout(() => trigger(), 150);
+      scheduleValidationTrigger(150);
     } catch (err) {
       console.error('Erro ao restaurar rascunho:', err);
       showFormFeedback('error', 'Não foi possível restaurar todos os dados do rascunho.');
@@ -337,9 +355,7 @@ export default function CensoForm() {
             const data = docSnap.data();
             data.id = docSnap.id;
             reset(data);
-            setTimeout(() => {
-              if (active) trigger();
-            }, 100);
+            scheduleValidationTrigger(100);
           } else {
             showFormFeedback('error', 'A ficha solicitada não foi encontrada no banco de dados.');
           }
@@ -360,7 +376,7 @@ export default function CensoForm() {
         active = false;
       };
     }
-  }, [loadId, idsList.length, reset, trigger]);
+  }, [loadId, idsList.length, reset, scheduleValidationTrigger]);
 
   useEffect(() => {
     if (idsList.length > 0) {
@@ -390,9 +406,7 @@ export default function CensoForm() {
             setMultiDocs(sortedDocs);
             setActiveDocIndex(0);
             reset(sortedDocs[0]);
-            setTimeout(() => {
-              if (active) trigger();
-            }, 100);
+            scheduleValidationTrigger(100);
           } else {
             showFormFeedback('error', 'Nenhuma das fichas selecionadas foi encontrada.');
           }
@@ -413,7 +427,7 @@ export default function CensoForm() {
         active = false;
       };
     }
-  }, [idsList, reset, trigger]);
+  }, [idsList, reset, scheduleValidationTrigger]);
 
   const [bairrosList, setBairrosList] = useState<{ codigo: string; nome: string }[]>([]);
 
@@ -466,7 +480,7 @@ export default function CensoForm() {
     const hasError = !!errors[fieldName];
     return `${fieldBaseClass} ${extraClass} ${
       hasError
-        ? 'border-rose-500 bg-rose-50/30 ring-1 ring-rose-200 focus:border-rose-600 focus:ring-rose-200'
+        ? 'border-status-danger-solid bg-status-danger-bg/35 ring-1 ring-status-danger-border focus:border-status-danger focus:ring-status-danger-border'
         : 'border-slate-300'
     }`;
   };
@@ -488,7 +502,7 @@ export default function CensoForm() {
       <p
         id={`${fieldName}-error`}
         role="alert"
-        className="text-[11px] font-semibold text-rose-700 mt-1"
+        className="text-[11px] font-semibold text-status-danger mt-1"
       >
         {message}
       </p>
@@ -612,13 +626,14 @@ export default function CensoForm() {
   };
 
   const handleSubTabChange = (index: number) => {
+    if (index < 0 || index >= multiDocs.length || index === activeDocIndex) return;
     const currentValues = getValues();
     const updatedDocs = [...multiDocs];
     updatedDocs[activeDocIndex] = { ...updatedDocs[activeDocIndex], ...currentValues };
     setMultiDocs(updatedDocs);
     setActiveDocIndex(index);
     reset(updatedDocs[index]);
-    setTimeout(() => trigger(), 100);
+    scheduleValidationTrigger(100);
   };
 
   const handleReplicate = async () => {
@@ -704,6 +719,7 @@ export default function CensoForm() {
   };
 
   const executeDeleteCurrent = async () => {
+    if (savingRef.current) return;
     let docIdToDelete = loadId;
     if (multiDocs.length > 0) {
       const docToDelete = multiDocs[activeDocIndex];
@@ -716,11 +732,12 @@ export default function CensoForm() {
     }
 
     try {
+      savingRef.current = true;
       setIsSaving(true);
 
       if (!docIdToDelete.toString().startsWith('novo_')) {
         await deleteDoc(doc(db, 'censos', docIdToDelete));
-        invalidateCensosCache();
+        removeCensoFromCache(docIdToDelete);
       }
 
       try {
@@ -754,17 +771,19 @@ export default function CensoForm() {
       setConfirmAction(null);
       showFormFeedback('error', 'Erro ao excluir a ficha. Verifique sua conexão e tente novamente.');
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
 
   const handleSaveCurrent = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setIsSaving(true);
     try {
       const isFormValid = await trigger();
       if (!isFormValid) {
         showFormFeedback('error', 'Preencha todos os campos obrigatórios da aba atual.');
-        setIsSaving(false);
         return;
       }
 
@@ -775,7 +794,7 @@ export default function CensoForm() {
         docIdToSave = multiDocs[activeDocIndex]?.id;
       }
 
-      let newDocId = null;
+      let newDocId: string | null = null;
       if (docIdToSave && !docIdToSave.startsWith('novo_')) {
         await setDoc(doc(db, 'censos', docIdToSave), {
           ...currentValues,
@@ -791,7 +810,17 @@ export default function CensoForm() {
         newDocId = docRef.id;
       }
 
-      invalidateCensosCache();
+      const resolvedId = newDocId ?? docIdToSave;
+      if (resolvedId) {
+        upsertCensosInCache([
+          {
+            ...currentValues,
+            id: resolvedId,
+            responsavel: userName,
+            dataLevantamento: currentValues.dataLevantamento || new Date().toISOString(),
+          },
+        ]);
+      }
 
       if (newDocId) {
         if (multiDocs.length > 0) {
@@ -822,18 +851,20 @@ export default function CensoForm() {
       console.error(e);
       showFormFeedback('error', 'Erro ao salvar a ficha. Verifique sua conexão e tente novamente.');
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
 
   const handleSaveAll = async (e?: any) => {
     if (e && e.preventDefault) e.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
     setIsSaving(true);
     try {
       const isFormValid = await trigger();
       if (!isFormValid) {
         showFormFeedback('error', 'A aba atual possui campos obrigatórios pendentes.');
-        setIsSaving(false);
         return;
       }
 
@@ -851,25 +882,31 @@ export default function CensoForm() {
 
       const promises = docsToSave.map(async (d) => {
         const { id, ...saveData } = d;
+        const localTimestamp = saveData.dataLevantamento || new Date().toISOString();
         if (id && !id.toString().startsWith('novo_')) {
           await setDoc(doc(db, 'censos', id), {
             ...saveData,
             responsavel: userName,
             dataLevantamento: saveData.dataLevantamento || serverTimestamp(),
           });
-          return d;
+          return { ...saveData, id, responsavel: userName, dataLevantamento: localTimestamp };
         } else {
           const docRef = await addDoc(collection(db, 'censos'), {
             ...saveData,
             responsavel: userName,
             dataLevantamento: saveData.dataLevantamento || serverTimestamp(),
           });
-          return { ...saveData, id: docRef.id };
+          return {
+            ...saveData,
+            id: docRef.id,
+            responsavel: userName,
+            dataLevantamento: localTimestamp,
+          };
         }
       });
 
       const savedDocs = await Promise.all(promises);
-      invalidateCensosCache();
+      upsertCensosInCache(savedDocs);
 
       if (multiDocs.length > 0) {
         setMultiDocs(savedDocs);
@@ -897,6 +934,7 @@ export default function CensoForm() {
       console.error(e);
       showFormFeedback('error', 'Erro ao salvar as fichas. Verifique sua conexão e tente novamente.');
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -931,7 +969,7 @@ export default function CensoForm() {
     setConfirmAction(null);
     showFormFeedback('success', 'Campos do formulário limpos.');
 
-    setTimeout(() => trigger(), 100);
+    scheduleValidationTrigger(100);
   };
 
   const renderOptionsBox = (name: string, title: string, options: string[]) => {
@@ -947,12 +985,12 @@ export default function CensoForm() {
         <label
           htmlFor={selectId}
           className={`block text-[11px] font-bold uppercase tracking-wide mb-1 truncate ${
-            hasError ? 'text-rose-700' : 'text-slate-700'
+            hasError ? 'text-status-danger' : 'text-slate-700'
           }`}
           title={title}
         >
           {title}
-          {isFieldRequired && <span className="text-rose-600 ml-0.5">*</span>}
+          {isFieldRequired && <span className="text-status-danger-solid ml-0.5">*</span>}
         </label>
         <select
           id={selectId}
@@ -981,7 +1019,7 @@ export default function CensoForm() {
           disabled={isConstrucaoField && !isConstrucaoEnabled}
           className={`w-full min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border text-base sm:text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
             hasError
-              ? 'border-rose-500 bg-rose-50/40 text-rose-900 ring-1 ring-rose-200 focus:border-rose-600'
+              ? 'border-status-danger-solid bg-status-danger-bg/45 text-status-danger ring-1 ring-status-danger-border focus:border-status-danger'
               : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400 focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20'
           }`}
         >
@@ -1030,7 +1068,7 @@ export default function CensoForm() {
           <div
             role="status"
             aria-live="polite"
-            className="mb-4 bg-emerald-700 text-white px-4 py-2.5 rounded-xl flex items-center font-bold shadow-md animate-fade-up text-sm"
+            className="mb-4 bg-status-success-solid text-white px-4 py-2.5 rounded-xl flex items-center font-bold shadow-md animate-fade-up text-sm"
           >
             <CheckCircle size={18} className="mr-2 shrink-0" aria-hidden="true" />
             <span>Salvo com sucesso!</span>
@@ -1043,8 +1081,8 @@ export default function CensoForm() {
             aria-live="polite"
             className={`mb-4 rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 animate-fade-up ${
               formFeedback.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-rose-50 border-rose-200 text-rose-900'
+                ? 'bg-status-success-bg border-status-success-border text-status-success'
+                : 'bg-status-danger-bg border-status-danger-border text-status-danger'
             }`}
           >
             <span>{formFeedback.text}</span>
@@ -1063,17 +1101,17 @@ export default function CensoForm() {
         {showDraftBanner && pendingDraft && (
           <section
             aria-label="Recuperação de rascunho"
-            className="bg-amber-50 border border-amber-300 rounded-xl p-4 mb-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-up"
+            className="bg-status-warning-bg border border-status-warning-border rounded-xl p-4 mb-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-up"
           >
             <div className="flex items-start gap-3">
-              <div className="p-2 bg-amber-100 text-amber-800 rounded-lg shrink-0">
+              <div className="p-2 bg-status-warning-subtle text-status-warning rounded-lg shrink-0">
                 <Clock size={20} aria-hidden="true" />
               </div>
               <div>
-                <h2 className="text-sm font-bold text-amber-900">
+                <h2 className="text-sm font-bold text-status-warning-strong">
                   Rascunho não salvo recuperado do seu computador
                 </h2>
-                <p className="text-xs text-amber-900 mt-0.5">
+                <p className="text-xs text-status-warning mt-0.5">
                   {(() => {
                     const savedDate = parseValidDate(pendingDraft.savedAt);
                     return savedDate ? (
@@ -1102,7 +1140,7 @@ export default function CensoForm() {
               <button
                 type="button"
                 onClick={handleRestoreDraft}
-                className="min-h-[44px] sm:min-h-[38px] bg-amber-700 hover:bg-amber-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[38px] bg-status-warning-solid hover:bg-status-warning text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw size={14} aria-hidden="true" />
                 <span>Restaurar Rascunho</span>
@@ -1110,7 +1148,7 @@ export default function CensoForm() {
               <button
                 type="button"
                 onClick={handleDiscardDraft}
-                className="min-h-[44px] sm:min-h-[38px] bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 px-3.5 py-1.5 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[38px] bg-white hover:bg-status-warning-subtle text-status-warning-strong border border-status-warning-border px-3.5 py-1.5 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer"
               >
                 <X size={14} aria-hidden="true" />
                 <span>Descartar</span>
@@ -1190,7 +1228,7 @@ export default function CensoForm() {
                       {tabHasError && (
                         <span
                           aria-label="Aba contém campos obrigatórios pendentes"
-                          className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-rose-600 border-2 border-white rounded-full"
+                          className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-status-danger-solid border-2 border-white rounded-full"
                         />
                       )}
                     </button>
@@ -1227,7 +1265,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="dataLevantamentoInput" className={labelClass}>
-                    Data do Levantamento <span className="text-rose-600">*</span>
+                    Data do Levantamento <span className="text-status-danger-solid">*</span>
                   </label>
                   <input
                     id="dataLevantamentoInput"
@@ -1240,7 +1278,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="atualizacaoFeita" className={labelClass}>
-                    Atualização feita através de <span className="text-rose-600">*</span>
+                    Atualização feita através de <span className="text-status-danger-solid">*</span>
                   </label>
                   <input
                     id="atualizacaoFeita"
@@ -1257,7 +1295,7 @@ export default function CensoForm() {
               <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
                 <fieldset className="border border-slate-200 rounded-xl p-4 bg-white">
                   <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
-                    Inscrição Cadastral <span className="text-rose-600">*</span>
+                    Inscrição Cadastral <span className="text-status-danger-solid">*</span>
                   </legend>
                   <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5 mt-2">
                     <div>
@@ -1457,12 +1495,12 @@ export default function CensoForm() {
               {/* Local do Imóvel */}
               <fieldset className="border border-slate-200 rounded-xl p-4 bg-white space-y-4">
                 <legend className="text-xs font-extrabold text-brand-dark uppercase tracking-wider px-1">
-                  Local do Imóvel <span className="text-rose-600">*</span>
+                  Local do Imóvel <span className="text-status-danger-solid">*</span>
                 </legend>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-2">
                     <label htmlFor="cep" className={labelClass}>
-                      CEP <span className="text-rose-600">*</span>
+                      CEP <span className="text-status-danger-solid">*</span>
                     </label>
                     <input
                       id="cep"
@@ -1475,14 +1513,14 @@ export default function CensoForm() {
                   </div>
                   <div className="lg:col-span-5">
                     <label htmlFor="endereco" className={labelClass}>
-                      Logradouro <span className="text-rose-600">*</span>
+                      Logradouro <span className="text-status-danger-solid">*</span>
                     </label>
                     <input id="endereco" type="text" {...fieldAriaProps('endereco')} {...register('endereco', { required: true })} className={inputClass('endereco')} />
                     {renderFieldError('endereco', 'Informe o logradouro')}
                   </div>
                   <div className="lg:col-span-2">
                     <label htmlFor="numero" className={labelClass}>
-                      Nº <span className="text-rose-600">*</span>
+                      Nº <span className="text-status-danger-solid">*</span>
                     </label>
                     <input id="numero" type="text" {...fieldAriaProps('numero')} {...register('numero', { required: true })} className={inputClass('numero')} />
                     {renderFieldError('numero', 'Informe o número')}
@@ -1498,7 +1536,7 @@ export default function CensoForm() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-2">
                     <label htmlFor="codigoBairro" className={labelClass}>
-                      Código <span className="text-rose-600">*</span>
+                      Código <span className="text-status-danger-solid">*</span>
                     </label>
                     <input
                       id="codigoBairro"
@@ -1512,7 +1550,7 @@ export default function CensoForm() {
                   </div>
                   <div className="lg:col-span-6">
                     <label htmlFor="bairroLoteamento" className={labelClass}>
-                      Bairro ou Loteamento <span className="text-rose-600">*</span>
+                      Bairro ou Loteamento <span className="text-status-danger-solid">*</span>
                     </label>
                     <input
                       id="bairroLoteamento"
@@ -1575,7 +1613,7 @@ export default function CensoForm() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-2">
                 <div>
                   <label htmlFor="areaTerreno" className={labelClass}>
-                    Área Terreno (m²) <span className="text-rose-600">*</span>
+                    Área Terreno (m²) <span className="text-status-danger-solid">*</span>
                   </label>
                   <input
                     id="areaTerreno"
@@ -1592,7 +1630,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="areaOcupada" className={labelClass}>
-                    Área Ocupada (m²) <span className="text-rose-600">*</span>
+                    Área Ocupada (m²) <span className="text-status-danger-solid">*</span>
                   </label>
                   <input
                     id="areaOcupada"
@@ -1606,7 +1644,10 @@ export default function CensoForm() {
                         if (areaTriggerTimerRef.current !== null) {
                           window.clearTimeout(areaTriggerTimerRef.current);
                         }
-                        areaTriggerTimerRef.current = window.setTimeout(() => trigger(), 150);
+                        areaTriggerTimerRef.current = window.setTimeout(
+                          () => trigger(['areaOcupada', ...TAB_FIELDS.construcao]),
+                          150
+                        );
                       },
                     })}
                     className={inputClass('areaOcupada', 'text-right font-bold tabular-nums')}
@@ -1615,7 +1656,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="testadaPrincipal" className={labelClass}>
-                    Testada Princ. (m) <span className="text-rose-600">*</span>
+                    Testada Princ. (m) <span className="text-status-danger-solid">*</span>
                   </label>
                   <input
                     id="testadaPrincipal"
@@ -1632,7 +1673,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="qtdTestadas" className={labelClass}>
-                    Qtd. Testadas <span className="text-rose-600">*</span>
+                    Qtd. Testadas <span className="text-status-danger-solid">*</span>
                   </label>
                   <select
                     id="qtdTestadas"
@@ -1717,7 +1758,7 @@ export default function CensoForm() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-2">
                 <div>
                   <label htmlFor="areaEdificada" className={labelClass}>
-                    Área Edificada (m²) {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
+                    Área Edificada (m²) {isConstrucaoEnabled && <span className="text-status-danger-solid">*</span>}
                   </label>
                   <input
                     id="areaEdificada"
@@ -1735,7 +1776,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="qtdePavimentos" className={labelClass}>
-                    Qtd Pavimentos {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
+                    Qtd Pavimentos {isConstrucaoEnabled && <span className="text-status-danger-solid">*</span>}
                   </label>
                   <input
                     id="qtdePavimentos"
@@ -1749,7 +1790,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="qtdeEdificacoes" className={labelClass}>
-                    Qtd Edificações {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
+                    Qtd Edificações {isConstrucaoEnabled && <span className="text-status-danger-solid">*</span>}
                   </label>
                   <input
                     id="qtdeEdificacoes"
@@ -1763,7 +1804,7 @@ export default function CensoForm() {
                 </div>
                 <div>
                   <label htmlFor="totalAreaEdificada" className={labelClass}>
-                    Total Edificada (m²) {isConstrucaoEnabled && <span className="text-rose-600">*</span>}
+                    Total Edificada (m²) {isConstrucaoEnabled && <span className="text-status-danger-solid">*</span>}
                   </label>
                   <input
                     id="totalAreaEdificada"
@@ -1875,12 +1916,12 @@ export default function CensoForm() {
             >
               {isAutosaving ? (
                 <>
-                  <Loader2 size={14} className="animate-spin text-amber-600" aria-hidden="true" />
-                  <span className="text-amber-800 font-bold">Salvando rascunho...</span>
+                  <Loader2 size={14} className="animate-spin text-status-warning-solid" aria-hidden="true" />
+                  <span className="text-status-warning font-bold">Salvando rascunho...</span>
                 </>
               ) : lastAutosaveTime ? (
                 <>
-                  <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true" />
+                  <span className="w-2 h-2 rounded-full bg-status-success-dot" aria-hidden="true" />
                   <span className="text-slate-700 tabular-nums">
                     Rascunho salvo às <strong className="text-slate-900">{lastAutosaveTime}</strong>
                   </span>
@@ -1899,7 +1940,7 @@ export default function CensoForm() {
                 type="button"
                 onClick={handleReplicate}
                 disabled={isSaving}
-                className={`min-h-[44px] sm:min-h-[38px] bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                className={`min-h-[44px] sm:min-h-[38px] bg-white hover:bg-status-success-bg border border-status-success-border text-status-success px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
                   isSaving ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
                 }`}
                 title="Replicar dados preenchidos"
@@ -1922,7 +1963,7 @@ export default function CensoForm() {
                 type="button"
                 onClick={handleDeleteCurrent}
                 disabled={isSaving}
-                className={`min-h-[44px] sm:min-h-[38px] bg-white hover:bg-rose-50 border border-rose-300 text-rose-700 px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                className={`min-h-[44px] sm:min-h-[38px] bg-white hover:bg-status-danger-bg border border-status-danger-border text-status-danger px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
                   isSaving ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
                 }`}
                 title="Excluir aba atual"
@@ -1941,7 +1982,7 @@ export default function CensoForm() {
                   className={`min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 ${
                     !isValid || isSaving
                       ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
-                      : 'bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 cursor-pointer'
+                      : 'bg-white hover:bg-status-warning-bg border border-status-warning-border text-status-warning-strong cursor-pointer'
                   }`}
                   title="Salvar apenas a aba atual no banco de dados"
                 >
@@ -2013,7 +2054,7 @@ export default function CensoForm() {
           {replicateError && (
             <div
               role="alert"
-              className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold"
+              className="p-2.5 rounded-xl bg-status-danger-bg border border-status-danger-border text-status-danger text-xs font-semibold"
             >
               {replicateError}
             </div>

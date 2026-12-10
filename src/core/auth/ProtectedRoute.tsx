@@ -66,7 +66,7 @@ const AccessDeniedView: React.FC<{ reason: string }> = ({ reason }) => (
   <PortalShell fullBleed>
     <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center px-4 py-12 outline-none">
       <div role="alert" className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center">
-        <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center mx-auto mb-4">
+        <div className="w-12 h-12 rounded-xl bg-status-danger-bg border border-status-danger-border text-status-danger flex items-center justify-center mx-auto mb-4">
           <ShieldAlert size={24} aria-hidden="true" />
         </div>
         <h1 className="text-lg font-bold text-slate-900">Acesso Restrito</h1>

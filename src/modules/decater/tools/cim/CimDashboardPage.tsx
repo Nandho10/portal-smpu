@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, AlertCircle, BarChart3, Database, MapPin, RefreshCw, Users } from 'lucide-react';
+import { Activity, AlertCircle, BarChart3, Database, Loader2, MapPin, RefreshCw, Users } from 'lucide-react';
 import { CimSubNav } from './CimSubNav';
 import { getCensosCached } from './censosCache';
 import type { CimRecord } from './types';
@@ -28,8 +28,27 @@ export const CimDashboardPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadCensos(false);
-  }, [loadCensos]);
+    let active = true;
+    getCensosCached(false)
+      .then((docs) => {
+        if (active) setCensos(docs);
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('Erro ao buscar cadastros do CIM:', err);
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar os dados do Censo Imobiliário.'
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const metrics = useMemo(() => {
     const total = censos.length;
@@ -88,7 +107,7 @@ export const CimDashboardPage: React.FC = () => {
     <div className="animate-fade-up">
       <CimSubNav />
 
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
             <BarChart3 className="text-brand-dark" size={20} aria-hidden="true" />
@@ -98,6 +117,16 @@ export const CimDashboardPage: React.FC = () => {
             Estatísticas e produtividade geral dos levantamentos registrados no CIM.
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => loadCensos(true)}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 self-start sm:self-center min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+        >
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+          <span>Atualizar dados</span>
+        </button>
       </div>
 
       {loading ? (
@@ -106,18 +135,15 @@ export const CimDashboardPage: React.FC = () => {
           aria-live="polite"
           className="flex flex-col justify-center items-center h-64 gap-3 text-slate-600 bg-white rounded-2xl border border-slate-200"
         >
-          <div
-            aria-hidden="true"
-            className="animate-spin rounded-full h-9 w-9 border-2 border-slate-200 border-t-brand-dark"
-          />
+          <Loader2 size={28} className="animate-spin text-brand-dark" aria-hidden="true" />
           <span className="text-sm font-medium">Carregando indicadores do CIM...</span>
         </div>
       ) : loadError ? (
         <div
           role="alert"
-          className="py-16 px-6 flex flex-col items-center justify-center gap-3 text-center bg-white rounded-2xl border border-rose-200"
+          className="py-16 px-6 flex flex-col items-center justify-center gap-3 text-center bg-white rounded-2xl border border-status-danger-border"
         >
-          <AlertCircle size={28} className="text-rose-600" aria-hidden="true" />
+          <AlertCircle size={28} className="text-status-danger-solid" aria-hidden="true" />
           <p className="text-sm font-bold text-slate-900">Erro ao carregar indicadores do CIM</p>
           <p className="text-xs text-slate-600 max-w-md">{loadError}</p>
           <button
@@ -132,57 +158,57 @@ export const CimDashboardPage: React.FC = () => {
       ) : (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-brand-dark shrink-0">
+            <div className="surface-card rounded-2xl p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-status-info-bg border border-status-info-border flex items-center justify-center text-brand-dark shrink-0">
                 <Database size={22} aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                <p className="text-[11px] font-bold text-slate-600 uppercase tracking-[0.08em]">
                   Total de Cadastros
                 </p>
-                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                <p className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
                   {metrics.total.toLocaleString('pt-BR')}
                 </p>
               </div>
             </div>
 
-            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
+            <div className="surface-card rounded-2xl p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-status-success-bg border border-status-success-border flex items-center justify-center text-status-success shrink-0">
                 <Activity size={22} aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                <p className="text-[11px] font-bold text-slate-600 uppercase tracking-[0.08em]">
                   Últimos 7 Dias
                 </p>
-                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                <p className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
                   {metrics.last7Days.toLocaleString('pt-BR')}
                 </p>
               </div>
             </div>
 
-            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-700 shrink-0">
+            <div className="surface-card rounded-2xl p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-status-warning-bg border border-status-warning-border flex items-center justify-center text-status-warning shrink-0">
                 <Users size={22} aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                <p className="text-[11px] font-bold text-slate-600 uppercase tracking-[0.08em]">
                   Agentes Ativos
                 </p>
-                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                <p className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
                   {metrics.totalUsers.toLocaleString('pt-BR')}
                 </p>
               </div>
             </div>
 
-            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-700 shrink-0">
+            <div className="surface-card rounded-2xl p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-status-info-bg border border-status-info-border flex items-center justify-center text-brand-dark shrink-0">
                 <MapPin size={22} aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                <p className="text-[11px] font-bold text-slate-600 uppercase tracking-[0.08em]">
                   Bairros Mapeados
                 </p>
-                <p className="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                <p className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
                   {metrics.totalBairros.toLocaleString('pt-BR')}
                 </p>
               </div>
@@ -190,7 +216,7 @@ export const CimDashboardPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <section className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
+            <section className="surface-card rounded-2xl overflow-hidden">
               <div className="border-b border-slate-200 px-6 py-4">
                 <h3 className="font-bold text-slate-900 flex items-center gap-2 text-base">
                   <Users size={18} className="text-brand-dark" aria-hidden="true" />
@@ -222,8 +248,8 @@ export const CimDashboardPage: React.FC = () => {
               </div>
             </section>
 
-            <section className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
-              <div className="border-b border-slate-200 px-6 py-4">
+            <section className="surface-card rounded-2xl overflow-hidden">
+              <div className="border-b border-slate-900/[0.07] px-6 py-4">
                 <h3 className="font-bold text-slate-900 flex items-center gap-2 text-base">
                   <MapPin size={18} className="text-brand-dark" aria-hidden="true" />
                   <span>Top 5 Bairros</span>

@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { BarChart3, ClipboardList, FileEdit } from 'lucide-react';
 import { useAuth } from '../../../../core/auth/AuthContext';
 import { canViewIndicators } from '../../../../core/auth/rbac';
+import { useSlidingIndicator } from '../../../../shared/hooks/useSlidingIndicator';
 
 export const CIM_BASE_PATH = '/decater/ferramentas/cim';
 
@@ -30,22 +31,39 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
   const isFormPage = currentPath === `${CIM_BASE_PATH}/form`;
 
   const hasMultiDocs = isFormPage && Boolean(multiInscriptions && multiInscriptions.length > 0);
+  const cimTabsRef = useRef<HTMLDivElement>(null);
+  const activeCimKey = isDashboardPage ? 'dashboard' : isFormPage ? 'form' : 'list';
+  const cimIndicator = useSlidingIndicator(
+    cimTabsRef,
+    `${activeCimKey}:${showDashboard}:${hasMultiDocs}:${formInscription || ''}`
+  );
 
   return (
     <div className="mb-4 space-y-2.5">
       {/* Navegação interna compacta do CIM */}
       <nav
         aria-label="Navegação interna do CIM"
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900/[0.08]"
       >
-        <div className="flex items-center gap-1 overflow-x-auto -mb-px">
+        <div ref={cimTabsRef} className="relative flex items-center gap-1 overflow-x-auto">
+          {cimIndicator.ready && (
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${cimIndicator.left}px, 0, 0)`,
+                width: `${cimIndicator.width}px`,
+              }}
+              className="pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-brand-primary sliding-indicator"
+            />
+          )}
           <Link
             to={CIM_BASE_PATH}
+            data-active={isListPage ? 'true' : undefined}
             aria-current={isListPage ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold whitespace-nowrap rounded-t-lg transition-colors ${
               isListPage
-                ? 'border-brand-primary text-brand-dark bg-blue-50/40'
-                : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                ? 'text-brand-dark'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.03]'
             }`}
           >
             <ClipboardList size={14} aria-hidden="true" />
@@ -55,11 +73,12 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
           {showDashboard && (
             <Link
               to={`${CIM_BASE_PATH}/dashboard`}
+              data-active={isDashboardPage ? 'true' : undefined}
               aria-current={isDashboardPage ? 'page' : undefined}
-              className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold whitespace-nowrap rounded-t-lg transition-colors ${
                 isDashboardPage
-                  ? 'border-brand-primary text-brand-dark bg-blue-50/40'
-                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                  ? 'text-brand-dark'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.03]'
               }`}
             >
               <BarChart3 size={14} aria-hidden="true" />
@@ -70,8 +89,9 @@ export const CimSubNav: React.FC<CimSubNavProps> = ({
           {isFormPage && !hasMultiDocs && (
             <Link
               to={`${CIM_BASE_PATH}/form${currentSearch}`}
+              data-active="true"
               aria-current="page"
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold font-mono border-b-2 border-brand-primary text-brand-dark bg-blue-50/40 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 text-xs font-bold font-mono text-brand-dark whitespace-nowrap rounded-t-lg"
             >
               <FileEdit size={13} aria-hidden="true" />
               <span>{formInscription || 'Nova Ficha (FAC)'}</span>

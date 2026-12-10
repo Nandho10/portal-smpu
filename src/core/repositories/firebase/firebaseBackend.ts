@@ -165,14 +165,17 @@ export const firebaseBackend: PortalBackend = {
           const code = (err as { code?: string })?.code;
           if (code === 'auth/email-already-in-use') {
             throw new Error(
-              'Este e-mail já possui cadastro. Caso ainda aguarde liberação, contate o Diretor ou utilize a opção de login.'
+              'Este e-mail já possui cadastro. Caso ainda aguarde liberação, contate o Diretor ou utilize a opção de login.',
+              { cause: err }
             );
           }
           if (code === 'auth/invalid-email') {
-            throw new Error('O endereço de e-mail informado não é válido.');
+            throw new Error('O endereço de e-mail informado não é válido.', { cause: err });
           }
           if (code === 'auth/weak-password') {
-            throw new Error('A senha é muito fraca. Utilize pelo menos 6 caracteres.');
+            throw new Error('A senha é muito fraca. Utilize pelo menos 6 caracteres.', {
+              cause: err,
+            });
           }
           throw err;
         } finally {

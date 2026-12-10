@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { portalBackend } from '../../core/repositories';
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 import { getLocalIsoDate } from '../utils/date';
 import {
   ACTIVITY_STATUS_META,
@@ -55,16 +56,21 @@ function getCutoffDate(period: PeriodKey): string | null {
 
 export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ config }) => {
   const [records, setRecords] = useState<ActivityRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [manualLoading, setManualLoading] = useState(false);
+  const [syncedDept, setSyncedDept] = useState<string | null>(null);
   const [loadError, setLoadError] = useState('');
   const [period, setPeriod] = useState<PeriodKey>('30d');
+  const periodGroupRef = useRef<HTMLDivElement>(null);
+  const periodIndicator = useSlidingIndicator(periodGroupRef, period);
+  const loading = manualLoading || (syncedDept !== config.id && !loadError);
 
   const loadIndicators = useCallback(async () => {
-    setLoading(true);
+    setManualLoading(true);
     setLoadError('');
     try {
       const list = await portalBackend.activities.listByDepartment(config.id);
       setRecords(list);
+      setSyncedDept(config.id);
     } catch (err) {
       console.error('Erro ao carregar indicadores:', err);
       setLoadError(
@@ -73,18 +79,17 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
           : 'Não foi possível carregar os indicadores do departamento.'
       );
     } finally {
-      setLoading(false);
+      setManualLoading(false);
     }
   }, [config.id]);
 
   useEffect(() => {
-    setLoading(true);
-    setLoadError('');
     const unsubscribe = portalBackend.activities.subscribeByDepartment(
       config.id,
       (list) => {
         setRecords(list);
-        setLoading(false);
+        setSyncedDept(config.id);
+        setManualLoading(false);
         setLoadError('');
       },
       (err) => {
@@ -94,7 +99,8 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
             ? err.message
             : 'Não foi possível carregar os indicadores do departamento.'
         );
-        setLoading(false);
+        setSyncedDept(config.id);
+        setManualLoading(false);
       }
     );
     return () => unsubscribe();
@@ -188,9 +194,9 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
     return (
       <div
         role="alert"
-        className="py-16 px-6 flex flex-col items-center justify-center gap-3 text-center bg-white rounded-2xl border border-rose-200"
+        className="py-16 px-6 flex flex-col items-center justify-center gap-3 text-center bg-white rounded-2xl border border-status-danger-border"
       >
-        <AlertCircle size={28} className="text-rose-600" aria-hidden="true" />
+        <AlertCircle size={28} className="text-status-danger-solid" aria-hidden="true" />
         <p className="text-sm font-bold text-slate-900">Falha ao carregar indicadores</p>
         <p className="text-xs text-slate-600 max-w-md">{loadError}</p>
         <button
@@ -224,20 +230,33 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
         </div>
 
         <div
+          ref={periodGroupRef}
           role="group"
           aria-label="Período de análise dos indicadores"
-          className="inline-flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-xs flex-wrap"
+          className="relative inline-flex items-center gap-0.5 bg-white p-1 rounded-xl border border-slate-900/[0.08] shadow-[var(--shadow-card)] overflow-x-auto max-w-full"
         >
+          {periodIndicator.ready && (
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${periodIndicator.left}px, 0, 0)`,
+                width: `${periodIndicator.width}px`,
+              }}
+              className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-lg bg-brand-dark shadow-[0_2px_8px_-2px_rgba(6,55,152,0.45)] sliding-indicator"
+            />
+          )}
           {(Object.keys(PERIOD_LABELS) as PeriodKey[]).map((key) => (
             <button
               key={key}
               type="button"
+              data-no-press="true"
+              data-active={period === key ? 'true' : undefined}
               aria-pressed={period === key}
               onClick={() => setPeriod(key)}
-              className={`min-h-[44px] sm:min-h-[32px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`relative z-10 min-h-[44px] sm:min-h-[32px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                 period === key
-                  ? 'bg-brand-dark text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  ? 'text-white'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {PERIOD_LABELS[key]}
@@ -247,58 +266,58 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
-            <ClipboardList size={22} aria-hidden="true" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="surface-card rounded-2xl p-4 sm:p-5 flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-status-info-bg border border-status-info-border text-brand-dark flex items-center justify-center shrink-0">
+            <ClipboardList size={21} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
               Total no Período
             </p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
+            <p className="font-display text-2xl sm:text-[1.8rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums truncate">
               {metrics.total.toLocaleString('pt-BR')}
             </p>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-            <CheckCircle2 size={22} aria-hidden="true" />
+        <div className="surface-card rounded-2xl p-4 sm:p-5 flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-status-success-bg border border-status-success-border text-status-success flex items-center justify-center shrink-0">
+            <CheckCircle2 size={21} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
               Taxa de Conclusão
             </p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700 tabular-nums truncate">
+            <p className="font-display text-2xl sm:text-[1.8rem] font-extrabold tracking-[-0.03em] text-status-success tabular-nums truncate">
               {metrics.completionRate}%
             </p>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
-            <Clock size={22} aria-hidden="true" />
+        <div className="surface-card rounded-2xl p-4 sm:p-5 flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-sky-50 border border-sky-200/70 text-brand-primary flex items-center justify-center shrink-0">
+            <Clock size={21} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
               Em Andamento / Pend.
             </p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
+            <p className="font-display text-2xl sm:text-[1.8rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums truncate">
               {(metrics.byStatus.em_andamento + metrics.byStatus.pendente).toLocaleString('pt-BR')}
             </p>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 flex items-center gap-3 sm:gap-4 min-w-0">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-            <Users size={22} aria-hidden="true" />
+        <div className="surface-card rounded-2xl p-4 sm:p-5 flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-status-info-bg border border-status-info-border text-brand-dark flex items-center justify-center shrink-0">
+            <Users size={21} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
               Servidores Ativos
             </p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums truncate">
+            <p className="font-display text-2xl sm:text-[1.8rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums truncate">
               {metrics.activeServidores.toLocaleString('pt-BR')}
             </p>
           </div>
@@ -308,7 +327,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
       {/* Distribuição por Status + Evolução Mensal */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Status */}
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
+        <section className="surface-card rounded-2xl p-6">
           <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2 mb-4">
             <Activity size={17} className="text-brand-dark" aria-hidden="true" />
             <span>Distribuição por Status</span>
@@ -371,7 +390,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
         </section>
 
         {/* Evolução Mensal */}
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
+        <section className="surface-card rounded-2xl p-6">
           <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2 mb-4">
             <Calendar size={17} className="text-brand-dark" aria-hidden="true" />
             <span>Volume por Mês (Últimos 6 meses com registro)</span>
@@ -413,7 +432,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
       {/* Rankings: Servidores + Tipos de Atividade + Origens */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Por Servidor */}
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
+        <section className="surface-card rounded-2xl p-6">
           <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2 mb-4">
             <Users size={17} className="text-brand-dark" aria-hidden="true" />
             <span>Produtividade por Servidor</span>
@@ -432,7 +451,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
                       </span>
                       <span className="font-bold text-slate-900 tabular-nums shrink-0">
                         {data.total}{' '}
-                        <span className="text-[11px] font-medium text-emerald-700">
+                        <span className="text-[11px] font-medium text-status-success">
                           ({data.concluidas} concl.)
                         </span>
                       </span>
@@ -451,7 +470,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
         </section>
 
         {/* Por Tipo de Atividade */}
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
+        <section className="surface-card rounded-2xl p-6">
           <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2 mb-4">
             <TrendingUp size={17} className="text-brand-dark" aria-hidden="true" />
             <span>Principais Atividades</span>
@@ -486,7 +505,7 @@ export const DepartmentIndicators: React.FC<DepartmentIndicatorsProps> = ({ conf
         </section>
 
         {/* Por Origem */}
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
+        <section className="surface-card rounded-2xl p-6">
           <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2 mb-4">
             <FolderKanban size={17} className="text-brand-dark" aria-hidden="true" />
             <span>Origens das Demandas</span>

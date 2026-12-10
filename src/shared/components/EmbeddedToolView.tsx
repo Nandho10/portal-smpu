@@ -39,8 +39,18 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
   const userIsAdmin = canManageUsers(user);
   const [expanded, setExpanded] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const targetKey = `${reloadKey}:${tool.routeOrUrl || ''}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [slowKey, setSlowKey] = useState<string | null>(null);
+  const iframeLoaded = loadedKey === targetKey;
+  const iframeSlow = slowKey === targetKey;
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlowKey(targetKey), 6000);
+    return () => window.clearTimeout(timer);
+  }, [targetKey]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -134,7 +144,7 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
               </span>
             </div>
             {integrationNote && (
-              <p className="text-xs text-slate-600 mt-0.5">{integrationNote}</p>
+              <p className="text-xs text-slate-600 leading-relaxed max-w-[65ch] mt-0.5">{integrationNote}</p>
             )}
           </div>
         </div>
@@ -215,20 +225,45 @@ export const EmbeddedToolView: React.FC<EmbeddedToolViewProps> = ({
           <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-600">
             <span className="font-mono truncate">{tool.routeOrUrl}</span>
             <span className="hidden sm:inline shrink-0">
-              Se o sistema externo bloquear exibição em quadro, utilize <strong>Abrir em Nova Aba</strong>.
+              {!iframeLoaded && iframeSlow ? (
+                <>
+                  Demorando para carregar? Clique em <strong>Abrir em Nova Aba</strong>.
+                </>
+              ) : (
+                <>
+                  Se o sistema externo bloquear exibição em quadro, utilize{' '}
+                  <strong>Abrir em Nova Aba</strong>.
+                </>
+              )}
             </span>
           </div>
-          <iframe
-            key={reloadKey}
-            src={tool.routeOrUrl}
-            title={tool.name}
-            className={
-              expanded
-                ? 'w-full flex-1 border-0'
-                : 'w-full h-[65dvh] sm:h-[74dvh] min-h-[320px] sm:min-h-[480px] border-0'
-            }
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-modals"
-          />
+          <div className={expanded ? 'relative flex-1 flex flex-col' : 'relative'}>
+            {!iframeLoaded && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="px-4 py-2 bg-status-info-bg border-b border-status-info-border text-[11px] font-semibold text-status-info flex items-center justify-between gap-2"
+              >
+                <span>
+                  {iframeSlow
+                    ? 'O sistema externo está demorando ou bloqueou exibição integrada. Tente abrir em nova aba.'
+                    : `Carregando ${tool.shortName || tool.name}...`}
+                </span>
+              </div>
+            )}
+            <iframe
+              key={reloadKey}
+              src={tool.routeOrUrl}
+              title={tool.name}
+              onLoad={() => setLoadedKey(targetKey)}
+              className={
+                expanded
+                  ? 'w-full flex-1 border-0'
+                  : 'w-full h-[65dvh] sm:h-[74dvh] min-h-[320px] sm:min-h-[480px] border-0'
+              }
+              sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads allow-modals"
+            />
+          </div>
         </div>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-10 text-center">

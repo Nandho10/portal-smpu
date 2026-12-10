@@ -161,9 +161,9 @@ export const ImportActivitiesModal: React.FC<ImportActivitiesModalProps> = ({
         {error && (
           <div
             role="alert"
-            className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2"
+            className="p-3.5 rounded-xl bg-status-danger-bg border border-status-danger-border text-status-danger text-xs font-semibold flex items-start gap-2"
           >
-            <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600" aria-hidden="true" />
+            <AlertCircle size={16} className="shrink-0 mt-0.5 text-status-danger-solid" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
@@ -171,9 +171,9 @@ export const ImportActivitiesModal: React.FC<ImportActivitiesModalProps> = ({
         {/* Prévia dos registros */}
         {parsed && (
           <div className="space-y-3">
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-2 flex-wrap">
+            <div className="p-3.5 rounded-xl bg-status-success-bg border border-status-success-border text-status-success text-xs flex items-center justify-between gap-2 flex-wrap">
               <span className="inline-flex items-center gap-2 font-bold">
-                <CheckCircle2 size={16} className="text-emerald-700" aria-hidden="true" />
+                <CheckCircle2 size={16} className="text-status-success-solid" aria-hidden="true" />
                 <span>
                   {parsed.rows.length}{' '}
                   {parsed.rows.length === 1 ? 'registro pronto' : 'registros prontos'} para
@@ -181,7 +181,7 @@ export const ImportActivitiesModal: React.FC<ImportActivitiesModalProps> = ({
                 </span>
               </span>
               {parsed.skipped > 0 && (
-                <span className="text-amber-900 font-semibold">
+                <span className="text-status-warning font-semibold">
                   {parsed.skipped} linha(s) ignorada(s) sem nome de atividade
                 </span>
               )}

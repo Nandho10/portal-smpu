@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
+import { usePresence } from '../hooks/usePresence';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -47,8 +48,10 @@ export const Modal: React.FC<ModalProps> = ({
   const onCloseRef = useRef(onClose);
   const closeDisabledRef = useRef(closeDisabled);
 
-  onCloseRef.current = onClose;
-  closeDisabledRef.current = closeDisabled;
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    closeDisabledRef.current = closeDisabled;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -116,7 +119,9 @@ export const Modal: React.FC<ModalProps> = ({
     };
   }, [open]);
 
-  if (!open) return null;
+  const { present, state } = usePresence(open, 200);
+
+  if (!present) return null;
 
   const isBrandHeader = headerTone === 'brand';
 
@@ -124,7 +129,7 @@ export const Modal: React.FC<ModalProps> = ({
     <>
       <div className="p-4 sm:p-6 overflow-y-auto flex-1">{children}</div>
       {footer && (
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-slate-200 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0 flex-wrap">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-slate-900/[0.07] bg-surface-subtle/70 flex items-center justify-end gap-2 shrink-0 flex-wrap">
           {footer}
         </div>
       )}
@@ -136,7 +141,8 @@ export const Modal: React.FC<ModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-backdrop-in"
+      data-state={state}
+      className="fixed inset-0 z-[100] bg-brand-deepest/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 ui-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !closeDisabled) {
           onClose();
@@ -146,7 +152,8 @@ export const Modal: React.FC<ModalProps> = ({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`bg-white text-slate-900 rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-2xl ${maxWidthClass} w-full max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden outline-none animate-modal-in`}
+        data-state={state}
+        className={`bg-white text-slate-900 rounded-t-2xl sm:rounded-2xl border border-slate-900/10 shadow-2xl ${maxWidthClass} w-full max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden outline-none ui-modal`}
       >
         <div
           className={`px-4 sm:px-6 py-3.5 sm:py-4 border-b flex items-center justify-between gap-3 shrink-0 ${
@@ -241,7 +248,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       closeDisabled={busy}
       icon={
         tone === 'danger' ? (
-          <span className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 inline-flex items-center justify-center">
+          <span className="w-9 h-9 rounded-xl bg-status-danger-bg border border-status-danger-border text-status-danger inline-flex items-center justify-center">
             <AlertTriangle size={18} aria-hidden="true" />
           </span>
         ) : undefined
@@ -262,7 +269,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onClick={onConfirm}
             className={`inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl disabled:opacity-60 text-white text-xs font-bold cursor-pointer ${
               tone === 'danger'
-                ? 'bg-rose-600 hover:bg-rose-700'
+                ? 'bg-status-danger-solid hover:bg-status-danger-solid-hover'
                 : 'bg-brand-dark hover:bg-brand-darker'
             }`}
           >

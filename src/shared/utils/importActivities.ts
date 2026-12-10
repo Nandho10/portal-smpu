@@ -125,7 +125,14 @@ export async function parseActivitiesFile(
 
   const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+  let workbook: ReturnType<typeof XLSX.read>;
+  try {
+    workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+  } catch {
+    throw new Error(
+      'Não foi possível ler a planilha. Verifique se o arquivo não está corrompido ou protegido por senha.'
+    );
+  }
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) {
     throw new Error('Nenhuma aba encontrada na planilha.');
@@ -177,6 +184,12 @@ export async function parseActivitiesFile(
     );
   }
 
+  const userByNormName = new Map<string, { uid: string; nome: string }>();
+  departmentUsers.forEach((u) => {
+    const key = u.nome.trim().toLowerCase();
+    if (key && !userByNormName.has(key)) userByNormName.set(key, u);
+  });
+
   const rows: ActivityInput[] = [];
   let skipped = 0;
 
@@ -213,7 +226,7 @@ export async function parseActivitiesFile(
     const funcionarioNome = String(extracted.funcionarioNome ?? '').trim() || fallbackUser.nome;
     const normNome = funcionarioNome.toLowerCase();
     const matchedUser =
-      departmentUsers.find((u) => u.nome.trim().toLowerCase() === normNome) ||
+      userByNormName.get(normNome) ||
       (normNome === fallbackUser.nome.trim().toLowerCase() ? fallbackUser : undefined);
 
     if (rows.length >= MAX_IMPORT_ROWS) {

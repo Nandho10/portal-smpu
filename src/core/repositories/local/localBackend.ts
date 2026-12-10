@@ -30,8 +30,9 @@ function notifyActivitiesChanged(): void {
 }
 
 function stripPassword(record: LocalUserRecord): UserProfile {
-  const { password: _password, ...profile } = record;
-  return profile;
+  const copy: Partial<LocalUserRecord> = { ...record };
+  delete copy.password;
+  return copy as UserProfile;
 }
 
 function readJson<T>(key: string, fallback: T): T {

@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../../core/auth/AuthContext';
+import { usePresence } from '../../hooks/usePresence';
 import {
   canArchiveActivity,
   canCreateActivity,
@@ -111,11 +112,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const [records, setRecords] = useState<ActivityRecord[]>([]);
   const [departmentUsers, setDepartmentUsers] = useState<UserProfile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [syncedDept, setSyncedDept] = useState<string | null>(null);
+  const [manualLoading, setManualLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const loading = manualLoading || syncedDept !== config.id;
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuPresence = usePresence(exportMenuOpen, 140);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const exportTriggerRef = useRef<HTMLButtonElement>(null);
   const exportMenuListRef = useRef<HTMLDivElement>(null);
@@ -131,18 +136,47 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const deferredSearch = useDeferredValue(searchTerm);
   const [statusFilter, setStatusFilter] = useState<ActivityStatus | 'all'>('all');
   const [servidorFilter, setServidorFilter] = useState<string>('all');
-  const [onlyMine, setOnlyMine] = useState(() => searchParams.get('mine') === '1');
+  const urlMine = searchParams.get('mine') === '1';
+  const [mineState, setMineState] = useState(() => ({ urlMine, value: urlMine }));
+  const onlyMine = urlMine && mineState.urlMine !== urlMine ? true : mineState.value;
+  const setOnlyMine = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setMineState((prev) => {
+        const current = urlMine && prev.urlMine !== urlMine ? true : prev.value;
+        return {
+          urlMine,
+          value: typeof next === 'function' ? next(current) : next,
+        };
+      });
+    },
+    [urlMine]
+  );
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
   // Ordenação e Paginação
   const [sortField, setSortField] = useState<SortField>('data');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const filterKey = `${deferredSearch}\0${statusFilter}\0${servidorFilter}\0${onlyMine}\0${dateFrom}\0${dateTo}\0${sortField}\0${sortDir}\0${pageSize}`;
+  const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
+  const currentPage = pageState.key === filterKey ? pageState.page : 1;
+  const setCurrentPage = useCallback(
+    (next: number | ((prev: number) => number)) => {
+      setPageState((prev) => {
+        const base = prev.key === filterKey ? prev.page : 1;
+        return {
+          key: filterKey,
+          page: typeof next === 'function' ? next(base) : next,
+        };
+      });
+    },
+    [filterKey]
+  );
 
   // Linha rápida inline no topo da planilha
   const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const quickAddPresence = usePresence(showQuickAdd, 230);
   const [quickForm, setQuickForm] = useState<ActivityInput>(() => ({
     departmentId: config.id,
     data: todayIso(),
@@ -168,11 +202,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const [showImportModal, setShowImportModal] = useState(false);
 
   const loadActivities = useCallback(async () => {
-    setLoading(true);
+    setManualLoading(true);
     setLoadError('');
     try {
       const list = await portalBackend.activities.listByDepartment(config.id);
       setRecords(list);
+      setSyncedDept(config.id);
     } catch (err) {
       console.error('Erro ao carregar atividades:', err);
       setLoadError(
@@ -180,19 +215,18 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           ? err.message
           : 'Não foi possível carregar os registros de atividades.'
       );
+      setSyncedDept(config.id);
     } finally {
-      setLoading(false);
+      setManualLoading(false);
     }
   }, [config.id]);
 
   useEffect(() => {
-    setLoading(true);
-    setLoadError('');
     const unsubscribe = portalBackend.activities.subscribeByDepartment(
       config.id,
       (list) => {
         setRecords(list);
-        setLoading(false);
+        setSyncedDept(config.id);
         setLoadError('');
       },
       (err) => {
@@ -202,7 +236,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             ? err.message
             : 'Não foi possível carregar os registros de atividades.'
         );
-        setLoading(false);
+        setSyncedDept(config.id);
       }
     );
     return () => unsubscribe();
@@ -228,13 +262,6 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       active = false;
     };
   }, [config.id]);
-
-  // Ativa "Minhas atividades" automaticamente ao abrir via notificação (?mine=1)
-  useEffect(() => {
-    if (searchParams.get('mine') === '1') {
-      setOnlyMine(true);
-    }
-  }, [searchParams]);
 
   useEffect(() => {
     return () => {
@@ -264,15 +291,6 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       document.removeEventListener('keydown', handleKey);
     };
   }, [exportMenuOpen]);
-
-  useEffect(() => {
-    setQuickForm((prev) => ({
-      ...prev,
-      departmentId: config.id,
-      funcionarioId: user?.uid || '',
-      funcionarioNome: user?.nome || '',
-    }));
-  }, [config.id, user?.uid, user?.nome]);
 
   const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -379,10 +397,6 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [deferredSearch, statusFilter, servidorFilter, onlyMine, dateFrom, dateTo, sortField, sortDir, pageSize]);
-
   const paginatedRecords = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredRecords.slice(start, start + pageSize);
@@ -423,12 +437,13 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !userCanCreate) return;
+    if (!user || !userCanCreate || savingRef.current) return;
     if (!quickForm.atividade.trim()) {
       showToast('error', 'Informe o nome da atividade ou demanda.');
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const assignedUser = departmentUsers.find((u) => u.uid === quickForm.funcionarioId);
@@ -473,6 +488,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Erro ao registrar tarefa.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -611,9 +627,10 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleConfirmDelivery = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!deliveryTarget || !user) return;
+    if (!deliveryTarget || !user || savingRef.current) return;
     const normalizedDate = deliveryDate || todayIso();
 
+    savingRef.current = true;
     setSaving(true);
     const patch: Partial<ActivityInput> = {
       status: 'concluida',
@@ -643,6 +660,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         })
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -677,7 +695,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRecord || !editDraft || !user) return;
+    if (!editingRecord || !editDraft || !user || savingRef.current) return;
     if (!editDraft.atividade.trim()) {
       showToast('error', 'Informe o nome da atividade ou demanda.');
       return;
@@ -691,6 +709,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     const assignedUser = departmentUsers.find((u) => u.uid === editDraft.funcionarioId);
     const isFinalizing = editDraft.status === 'concluida';
@@ -751,6 +770,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         })
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -854,8 +874,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           aria-live="polite"
           className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
             feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
+              ? 'bg-status-success-bg border-status-success-border text-status-success'
+              : 'bg-status-danger-bg border-status-danger-border text-status-danger'
           }`}
         >
           <span>{feedback.text}</span>
@@ -870,9 +890,11 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         </div>
       )}
 
-      {/* Faixa de Resumo Interativa (filtra rapidamente por status) */}
+      {/* Faixa de Métricas Unificada (estilo trilho arquitetônico com filtro rápido por status) */}
       <div
-        className={`grid grid-cols-2 ${userIsDirector ? 'lg:grid-cols-4' : 'sm:grid-cols-3'} gap-2.5 sm:gap-3`}
+        className={`surface-card rounded-2xl overflow-hidden grid grid-cols-2 ${
+          userIsDirector ? 'lg:grid-cols-4' : 'sm:grid-cols-3'
+        } divide-x divide-y lg:divide-y-0 divide-slate-900/[0.06]`}
         role="group"
         aria-label="Resumo e filtro rápido por status"
       >
@@ -880,65 +902,72 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           type="button"
           onClick={() => setStatusFilter('all')}
           aria-pressed={statusFilter === 'all'}
-          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+          className={`relative text-left px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
             statusFilter === 'all'
-              ? 'bg-blue-50/70 border-brand-primary/50 shadow-2xs'
-              : 'bg-white border-slate-200 hover:border-slate-300'
+              ? 'bg-blue-50/55'
+              : 'bg-white hover:bg-surface-page/75'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 text-brand-dark flex items-center justify-center shrink-0">
-              <ClipboardList size={16} aria-hidden="true" />
+          {statusFilter === 'all' && (
+            <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2.5px] bg-brand-primary" />
+          )}
+          <div className="min-w-0">
+            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+              <ClipboardList size={13} className="text-brand-dark shrink-0" aria-hidden="true" />
+              <span className="truncate">{userIsDirector ? 'Total de Tarefas' : 'Tarefas Abertas'}</span>
             </span>
-            <span className="text-xs font-bold text-slate-700 truncate">
-              {userIsDirector ? 'Total de Tarefas' : 'Tarefas Abertas'}
+            <span className="block font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
+              {stats.total}
             </span>
           </div>
-          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
-            {stats.total}
-          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter((prev) => (prev === 'pendente' ? 'all' : 'pendente'))}
           aria-pressed={statusFilter === 'pendente'}
-          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+          className={`relative text-left px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
             statusFilter === 'pendente'
-              ? 'bg-amber-50 border-amber-400 shadow-2xs'
-              : 'bg-white border-slate-200 hover:border-slate-300'
+              ? 'bg-status-warning-bg/85'
+              : 'bg-white hover:bg-surface-page/75'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-              <Filter size={16} aria-hidden="true" />
+          {statusFilter === 'pendente' && (
+            <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2.5px] bg-status-warning-dot" />
+          )}
+          <div className="min-w-0">
+            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+              <Filter size={13} className="text-status-warning shrink-0" aria-hidden="true" />
+              <span className="truncate">Pendentes</span>
             </span>
-            <span className="text-xs font-bold text-slate-700 truncate">Pendentes</span>
+            <span className="block font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
+              {stats.pendentes}
+            </span>
           </div>
-          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
-            {stats.pendentes}
-          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter((prev) => (prev === 'em_andamento' ? 'all' : 'em_andamento'))}
           aria-pressed={statusFilter === 'em_andamento'}
-          className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+          className={`relative text-left px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
             statusFilter === 'em_andamento'
-              ? 'bg-sky-50 border-brand-primary/50 shadow-2xs'
-              : 'bg-white border-slate-200 hover:border-slate-300'
+              ? 'bg-sky-50/80'
+              : 'bg-white hover:bg-surface-page/75'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-100 text-brand-primary flex items-center justify-center shrink-0">
-              <Clock size={16} aria-hidden="true" />
+          {statusFilter === 'em_andamento' && (
+            <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2.5px] bg-brand-cyan" />
+          )}
+          <div className="min-w-0">
+            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+              <Clock size={13} className="text-brand-primary shrink-0" aria-hidden="true" />
+              <span className="truncate">Em Andamento</span>
             </span>
-            <span className="text-xs font-bold text-slate-700 truncate">Em Andamento</span>
+            <span className="block font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-slate-900 tabular-nums mt-0.5">
+              {stats.emAndamento}
+            </span>
           </div>
-          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
-            {stats.emAndamento}
-          </span>
         </button>
 
         {userIsDirector && (
@@ -946,27 +975,30 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             type="button"
             onClick={() => setStatusFilter((prev) => (prev === 'concluida' ? 'all' : 'concluida'))}
             aria-pressed={statusFilter === 'concluida'}
-            className={`text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+            className={`relative text-left px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
               statusFilter === 'concluida'
-                ? 'bg-emerald-50 border-emerald-400 shadow-2xs'
-                : 'bg-white border-slate-200 hover:border-slate-300'
+                ? 'bg-status-success-bg/85'
+                : 'bg-white hover:bg-surface-page/75'
             }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                <CheckCircle2 size={16} aria-hidden="true" />
+            {statusFilter === 'concluida' && (
+              <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2.5px] bg-status-success-dot" />
+            )}
+            <div className="min-w-0">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-600 truncate">
+                <CheckCircle2 size={13} className="text-status-success shrink-0" aria-hidden="true" />
+                <span className="truncate">Finalizadas</span>
               </span>
-              <span className="text-xs font-bold text-slate-700 truncate">Finalizadas</span>
+              <span className="block font-display text-2xl sm:text-[1.65rem] font-extrabold tracking-[-0.03em] text-status-success tabular-nums mt-0.5">
+                {stats.concluidas}
+              </span>
             </div>
-            <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums shrink-0">
-              {stats.concluidas}
-            </span>
           </button>
         )}
       </div>
 
       {/* Painel do Gerenciador de Tarefas */}
-      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <section className="surface-card rounded-2xl overflow-hidden">
         {/* Toolbar Superior: Ações + Exportação */}
         <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
@@ -1027,7 +1059,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
               >
                 {exportingXlsx ? (
-                  <Loader2 size={15} className="animate-spin text-emerald-700" aria-hidden="true" />
+                  <Loader2 size={15} className="animate-spin text-status-success" aria-hidden="true" />
                 ) : (
                   <Download size={15} className="text-brand-dark" aria-hidden="true" />
                 )}
@@ -1039,13 +1071,14 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 />
               </button>
 
-              {exportMenuOpen && (
+              {exportMenuPresence.present && (
                 <div
                   ref={exportMenuListRef}
                   role="menu"
                   aria-label="Opções de exportação"
+                  data-state={exportMenuPresence.state}
                   onKeyDown={handleExportMenuKeyDown}
-                  className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1 z-30 animate-popover-in"
+                  className="absolute right-0 mt-1.5 w-52 bg-white/98 backdrop-blur-md rounded-xl border border-slate-900/10 py-1 z-30 ui-popover"
                 >
                   <button
                     type="button"
@@ -1056,7 +1089,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                     }}
                     className="w-full min-h-[40px] px-3.5 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
                   >
-                    <FileSpreadsheet size={15} className="text-emerald-700 shrink-0" aria-hidden="true" />
+                    <FileSpreadsheet size={15} className="text-status-success shrink-0" aria-hidden="true" />
                     <span>Planilha Excel (.xlsx)</span>
                   </button>
                   <button
@@ -1077,12 +1110,14 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           </div>
         </div>
 
-        {/* Formulário de Adição Rápida Inline (exclusivo Diretores) */}
-        {userCanCreate && showQuickAdd && (
-          <form
-            onSubmit={handleQuickCreate}
-            className="bg-blue-50/55 border-b border-blue-200 px-4 sm:px-6 py-5 space-y-4 animate-fade-up"
-          >
+        {/* Formulário de Adição Rápida Inline com expansão contínua (exclusivo Diretores) */}
+        {userCanCreate && quickAddPresence.present && (
+          <div className="ui-collapse" data-state={quickAddPresence.state}>
+            <div className="ui-collapse-inner">
+              <form
+                onSubmit={handleQuickCreate}
+                className="bg-blue-50/55 border-b border-blue-200/80 px-4 sm:px-6 py-5 space-y-4"
+              >
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-dark">
                 Nova Tarefa ({config.sigla})
@@ -1161,7 +1196,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 <div>
                   <label
                     htmlFor="qa-data-entrega"
-                    className="block text-[11px] font-bold uppercase tracking-wider text-emerald-700 mb-1"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-status-success mb-1"
                   >
                     Data de Entrega *
                   </label>
@@ -1171,7 +1206,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                     required
                     value={quickForm.dataEntrega || todayIso()}
                     onChange={(e) => setQuickForm((p) => ({ ...p, dataEntrega: e.target.value }))}
-                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-base sm:text-xs font-mono font-semibold text-slate-900"
+                    className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-status-success-border bg-white text-base sm:text-xs font-mono font-semibold text-slate-900"
                   />
                 </div>
               )}
@@ -1239,7 +1274,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   <select
                     id="qa-funcionario"
                     required
-                    value={quickForm.funcionarioId}
+                    value={quickForm.funcionarioId || user?.uid || ''}
                     onChange={(e) => {
                       const chosen = departmentUsers.find((u) => u.uid === e.target.value);
                       setQuickForm((p) => ({
@@ -1369,13 +1404,15 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 <span>Criar e Direcionar Tarefa</span>
               </button>
             </div>
-          </form>
+              </form>
+            </div>
+          </div>
         )}
 
         {/* Barra de Filtros */}
         <div
           data-print-hide="true"
-          className="px-4 sm:px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col gap-3"
+          className="px-4 sm:px-6 py-3.5 bg-surface-subtle/60 border-b border-slate-900/[0.07] flex flex-col gap-3"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
             {/* Busca Livre */}
@@ -1385,7 +1422,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               </label>
               <Search
                 size={15}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -1427,7 +1464,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               </label>
               <Calendar
                 size={13}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -1446,7 +1483,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               </label>
               <Calendar
                 size={13}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -1463,7 +1500,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           {dateFrom && dateTo && dateFrom > dateTo && (
             <div
               role="status"
-              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 flex items-center justify-between gap-2 flex-wrap"
+              className="rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs font-semibold text-status-warning flex items-center justify-between gap-2 flex-wrap"
             >
               <span>
                 A data inicial ({formatDateBr(dateFrom)}) é posterior à data final (
@@ -1475,7 +1512,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   setDateFrom('');
                   setDateTo('');
                 }}
-                className="text-xs font-bold text-amber-950 underline hover:no-underline cursor-pointer"
+                className="text-xs font-bold text-status-warning-strong underline hover:no-underline cursor-pointer"
               >
                 Limpar período
               </button>
@@ -1493,7 +1530,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   aria-pressed={statusFilter === 'concluida'}
                   className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                     statusFilter === 'concluida'
-                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      ? 'bg-status-success-solid text-white border-status-success-solid'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                   }`}
                 >
@@ -1536,8 +1573,8 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
 
                   {userCanArchive && stats.concluidas > 0 && statusFilter !== 'arquivada' && (
                     confirmBulkArchive ? (
-                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1">
-                        <span className="text-[11px] font-bold text-amber-900">
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-status-warning-border bg-status-warning-bg px-2 py-1">
+                        <span className="text-[11px] font-bold text-status-warning-strong">
                           Arquivar {stats.concluidas}{' '}
                           {stats.concluidas === 1 ? 'concluída' : 'concluídas'}?
                         </span>
@@ -1562,7 +1599,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                       <button
                         type="button"
                         onClick={() => setConfirmBulkArchive(true)}
-                        className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-3 py-1 rounded-lg border border-status-success-border bg-status-success-bg hover:bg-status-success-bg/80 text-status-success text-xs font-semibold transition-colors cursor-pointer"
                       >
                         <Archive size={13} aria-hidden="true" />
                         <span>Arquivar concluídas ({stats.concluidas})</span>
@@ -1576,7 +1613,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold text-status-danger hover:bg-status-danger-bg transition-colors cursor-pointer"
                 >
                   <X size={13} aria-hidden="true" />
                   <span>Limpar filtros</span>
@@ -1609,7 +1646,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
           </div>
         ) : loadError ? (
           <div role="alert" className="py-16 px-6 text-center flex flex-col items-center gap-2.5">
-            <AlertCircle size={32} className="text-rose-600" aria-hidden="true" />
+            <AlertCircle size={32} className="text-status-danger-solid" aria-hidden="true" />
             <h3 className="text-sm font-bold text-slate-900">
               Erro ao carregar registros do {config.sigla}
             </h3>
@@ -1626,7 +1663,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         ) : filteredRecords.length === 0 ? (
           <div className="py-16 px-6 text-center">
             {activeScopedRecords.length === 0 && !userIsDirector && statusFilter !== 'concluida' ? (
-              <CheckCircle2 size={38} className="mx-auto text-emerald-600" aria-hidden="true" />
+              <CheckCircle2 size={38} className="mx-auto text-status-success-solid" aria-hidden="true" />
             ) : statusFilter === 'arquivada' && stats.arquivadas === 0 ? (
               <Archive size={36} className="mx-auto text-slate-400" aria-hidden="true" />
             ) : (
@@ -1683,7 +1720,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                           {formatDateBr(row.data)}
                         </span>
                         {row.dataEntrega && (
-                          <span className="font-mono text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md tabular-nums">
+                          <span className="font-mono text-[11px] font-bold text-status-success bg-status-success-bg border border-status-success-border px-2 py-0.5 rounded-md tabular-nums">
                             Entregue: {formatDateBr(row.dataEntrega)}
                           </span>
                         )}
@@ -1774,7 +1811,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                             type="button"
                             disabled={deletingId === row.id}
                             onClick={() => handleConfirmDelete(row.id)}
-                            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-status-danger-solid hover:bg-status-danger-solid-hover disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                           >
                             {deletingId === row.id ? 'Removendo...' : 'Confirmar'}
                           </button>
@@ -1825,7 +1862,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                               type="button"
                               onClick={() => setPendingDeleteId(row.id)}
                               aria-label={`Excluir tarefa ${row.atividade}`}
-                              className="min-w-[40px] min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer"
+                              className="min-w-[40px] min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-status-danger-bg text-slate-600 hover:text-status-danger inline-flex items-center justify-center cursor-pointer"
                             >
                               <Trash2 size={15} aria-hidden="true" />
                             </button>
@@ -1917,7 +1954,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                       {userIsDirector && (
                         <td className="px-3.5 py-3 font-mono whitespace-nowrap tabular-nums">
                           {row.dataEntrega ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-status-success-bg border border-status-success-border text-status-success text-[11px] font-bold">
                               <CheckCircle2 size={11} aria-hidden="true" />
                               {formatDateBr(row.dataEntrega)}
                             </span>
@@ -2032,7 +2069,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                               type="button"
                               disabled={deletingId === row.id}
                               onClick={() => handleConfirmDelete(row.id)}
-                              className="min-h-[28px] px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
+                              className="min-h-[28px] px-2.5 py-1 rounded-md bg-status-danger-solid hover:bg-status-danger-solid-hover disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
                             >
                               {deletingId === row.id ? 'Removendo...' : 'Confirmar'}
                             </button>
@@ -2095,7 +2132,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                                 type="button"
                                 onClick={() => setPendingDeleteId(row.id)}
                                 aria-label={`Excluir tarefa ${row.atividade}`}
-                                className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                                className="touch-icon-btn min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:text-status-danger hover:bg-status-danger-bg transition-colors cursor-pointer"
                                 title="Excluir tarefa"
                               >
                                 <Trash2 size={15} aria-hidden="true" />
@@ -2198,7 +2235,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
         maxWidthClass="max-w-lg"
         title={`Finalizar e Entregar Tarefa (${config.sigla})`}
         icon={
-          <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-status-success-bg border border-status-success-border text-status-success flex items-center justify-center">
             <CheckCircle2 size={18} aria-hidden="true" />
           </div>
         }
@@ -2216,7 +2253,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             <button
               type="submit"
               disabled={saving || !deliveryDate}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl bg-status-success-solid hover:bg-status-success disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
             >
               {saving ? (
                 <Loader2 size={15} className="animate-spin" aria-hidden="true" />
@@ -2253,7 +2290,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             <div>
               <label
                 htmlFor="del-data-entrega"
-                className="block text-xs font-bold uppercase tracking-wider text-emerald-800 mb-1"
+                className="block text-xs font-bold uppercase tracking-wider text-status-success mb-1"
               >
                 Data de Entrega *
               </label>
@@ -2263,7 +2300,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 required
                 value={deliveryDate}
                 onChange={(e) => setDeliveryDate(e.target.value)}
-                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/40 text-base sm:text-sm font-mono font-semibold text-slate-900"
+                className="w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-status-success-border bg-status-success-bg/45 text-base sm:text-sm font-mono font-semibold text-slate-900"
               />
             </div>
 
@@ -2285,7 +2322,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
             </div>
 
             {!userIsDirector && (
-              <p className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900">
+              <p className="rounded-lg bg-status-success-bg border border-status-success-border px-3 py-2 text-xs text-status-success">
                 Ao confirmar, esta tarefa sairá da fila aberta e ficará disponível para conferência
                 em <strong>Entregues por mim</strong>.
               </p>
@@ -2324,7 +2361,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
               disabled={saving || (editDraft?.status === 'concluida' && !editDraft?.dataEntrega)}
               className={`inline-flex items-center gap-1.5 min-h-[40px] px-5 py-2 rounded-xl disabled:opacity-60 text-white text-xs font-bold cursor-pointer ${
                 editDraft?.status === 'concluida'
-                  ? 'bg-emerald-700 hover:bg-emerald-800'
+                  ? 'bg-status-success-solid hover:bg-status-success'
                   : 'bg-brand-dark hover:bg-brand-darker'
               }`}
             >
@@ -2404,7 +2441,7 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                 <label
                   htmlFor="ed-data-entrega"
                   className={`block text-xs font-bold uppercase tracking-wider mb-1 ${
-                    editDraft.status === 'concluida' ? 'text-emerald-800' : 'text-slate-700'
+                    editDraft.status === 'concluida' ? 'text-status-success' : 'text-slate-700'
                   }`}
                 >
                   Data de Entrega {editDraft.status === 'concluida' ? '*' : ''}
@@ -2419,12 +2456,12 @@ export const ActivitySheet: React.FC<ActivitySheetProps> = ({ config }) => {
                   }
                   className={`w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border text-base sm:text-sm font-mono font-semibold text-slate-900 ${
                     editDraft.status === 'concluida'
-                      ? 'border-emerald-300 bg-emerald-50/40'
+                      ? 'border-status-success-border bg-status-success-bg/45'
                       : 'border-slate-300 bg-white'
                   }`}
                 />
                 {!userIsDirector && editDraft.status === 'concluida' && (
-                  <p className="mt-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs text-emerald-900">
+                  <p className="mt-1.5 rounded-lg bg-status-success-bg border border-status-success-border px-3 py-1.5 text-xs text-status-success">
                     Ao salvar como <strong>Finalizada</strong>, a tarefa será entregue com a data
                     informada e sairá da sua lista.
                   </p>

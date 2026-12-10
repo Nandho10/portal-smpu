@@ -53,8 +53,18 @@ const waitForPdfElementReady = async (): Promise<HTMLElement> => {
         return typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve();
       }
       return new Promise<void>((resolve) => {
-        img.addEventListener('load', () => resolve(), { once: true });
-        img.addEventListener('error', () => resolve(), { once: true });
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeoutId);
+          img.removeEventListener('load', done);
+          img.removeEventListener('error', done);
+          resolve();
+        };
+        const timeoutId = window.setTimeout(done, 4000);
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
       });
     })
   );
@@ -217,8 +227,16 @@ const Admin = () => {
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(
     null
   );
-  const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(50);
+  const filterKey = `${searchInscricao}|${searchType}|${sortConfig?.key ?? ''}|${sortConfig?.direction ?? ''}|${itemsPerPage}|${censos.length}`;
+  const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
+  const currentPage = pageState.key === filterKey ? pageState.page : 1;
+  const setCurrentPage = (next: React.SetStateAction<number>) => {
+    setPageState((prev) => {
+      const base = prev.key === filterKey ? prev.page : 1;
+      return { key: filterKey, page: typeof next === 'function' ? next(base) : next };
+    });
+  };
 
   const handleSort = (key: string) => {
     let direction: 'asc' | 'desc' = 'asc';
@@ -274,6 +292,7 @@ const Admin = () => {
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [pdfData, setPdfData] = useState<CimRecord | null>(null);
   const [isPdfProcessing, setIsPdfProcessing] = useState(false);
+  const pdfProcessingRef = useRef(false);
   const [loadError, setLoadError] = useState('');
   const [pageFeedback, setPageFeedback] = useState<{
     type: 'success' | 'error';
@@ -286,6 +305,8 @@ const Admin = () => {
   };
 
   const processMultipleDocuments = async (docs: CimRecord[], action: 'save' | 'print') => {
+    if (pdfProcessingRef.current) return;
+    pdfProcessingRef.current = true;
     setIsPdfProcessing(true);
     try {
       const [{ default: jsPDF }, { toPng }] = await Promise.all([
@@ -337,6 +358,7 @@ const Admin = () => {
       showPageFeedback('error', 'Houve um erro ao gerar o PDF dos documentos selecionados.');
     } finally {
       setPdfData(null);
+      pdfProcessingRef.current = false;
       setIsPdfProcessing(false);
     }
   };
@@ -378,7 +400,13 @@ const Admin = () => {
   };
 
   useEffect(() => {
-    fetchCensos(false);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) return fetchCensos(false);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const executeDeleteSelected = async () => {
@@ -409,8 +437,10 @@ const Admin = () => {
   };
 
   const oldRecords = React.useMemo(() => {
+    if (!isAdmin || censos.length === 0) return [];
     const twelveMonthsAgo = new Date();
     twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
+    const cutoffMs = twelveMonthsAgo.getTime();
     return censos.filter((c) => {
       if (!c.dataLevantamento) return false;
       try {
@@ -429,12 +459,12 @@ const Admin = () => {
           if (!isNaN(parsed)) millis = parsed;
         }
         if (millis === null || isNaN(millis)) return false;
-        return millis < twelveMonthsAgo.getTime();
+        return millis < cutoffMs;
       } catch {
         return false;
       }
     });
-  }, [censos]);
+  }, [censos, isAdmin]);
 
   const hasOldRecords = oldRecords.length > 0;
 
@@ -481,41 +511,50 @@ const Admin = () => {
     }
   };
 
+  // Pré-indexa strings normalizadas uma vez por carga de `censos` para filtrar sem alocações por tecla
+  const indexedCensos = React.useMemo(
+    () =>
+      censos.map((c) => ({
+        record: c,
+        cadastral:
+          `${c.icFolha || '00000'}-${c.icParam || '00'}-${c.icQuadra || '00'}-${c.icLoteCTM || '0000'}-${c.icBloco || '00'}-${c.icEconomia || '000'}`.toLowerCase(),
+        anterior:
+          `${c.iaFolha || '00000'}-${c.iaParam || '00'}-${c.iaQuadra || '00'}-${c.iaLoteCTM || '0000'}-${c.iaBloco || '00'}-${c.iaEconomia || '000'}`.toLowerCase(),
+        logradouro: `${c.endereco || ''} ${c.numero || ''}`.toLowerCase(),
+        bairro: (c.bairroLoteamento || '').toLowerCase(),
+        usuario: (c.responsavel || '').toLowerCase(),
+        processo: (c.processo || '').toLowerCase(),
+        data: c.dataLevantamentoInput
+          ? String(c.dataLevantamentoInput).split('-').reverse().join('/')
+          : '',
+      })),
+    [censos]
+  );
+
   const filteredCensos = React.useMemo(() => {
-    const result = censos.filter((c) => {
-      if (!deferredSearchInscricao) return true;
-      const term = deferredSearchInscricao.toLowerCase();
-
-      const inscricaoFull =
-        `${c.icFolha || '00000'}-${c.icParam || '00'}-${c.icQuadra || '00'}-${c.icLoteCTM || '0000'}-${c.icBloco || '00'}-${c.icEconomia || '000'}`.toLowerCase();
-      const inscricaoAnterior =
-        `${c.iaFolha || '00000'}-${c.iaParam || '00'}-${c.iaQuadra || '00'}-${c.iaLoteCTM || '0000'}-${c.iaBloco || '00'}-${c.iaEconomia || '000'}`.toLowerCase();
-      const responsavel = (c.responsavel || '').toLowerCase();
-      const bairro = (c.bairroLoteamento || '').toLowerCase();
-      const endereco = `${c.endereco || ''} ${c.numero || ''}`.toLowerCase();
-      const processo = (c.processo || '').toLowerCase();
-      const dataFormatada = c.dataLevantamentoInput
-        ? String(c.dataLevantamentoInput).split('-').reverse().join('/')
-        : '';
-
-      if (searchType === 'cadastral') return inscricaoFull.includes(term);
-      if (searchType === 'anterior') return inscricaoAnterior.includes(term);
-      if (searchType === 'logradouro') return endereco.includes(term);
-      if (searchType === 'bairro') return bairro.includes(term);
-      if (searchType === 'usuario') return responsavel.includes(term);
-      if (searchType === 'processo') return processo.includes(term);
-      if (searchType === 'data') return dataFormatada.includes(term);
-
-      return (
-        inscricaoFull.includes(term) ||
-        inscricaoAnterior.includes(term) ||
-        responsavel.includes(term) ||
-        bairro.includes(term) ||
-        endereco.includes(term) ||
-        processo.includes(term) ||
-        dataFormatada.includes(term)
-      );
-    });
+    const term = deferredSearchInscricao.trim().toLowerCase();
+    const result = term
+      ? indexedCensos
+          .filter((entry) => {
+            if (searchType === 'cadastral') return entry.cadastral.includes(term);
+            if (searchType === 'anterior') return entry.anterior.includes(term);
+            if (searchType === 'logradouro') return entry.logradouro.includes(term);
+            if (searchType === 'bairro') return entry.bairro.includes(term);
+            if (searchType === 'usuario') return entry.usuario.includes(term);
+            if (searchType === 'processo') return entry.processo.includes(term);
+            if (searchType === 'data') return entry.data.includes(term);
+            return (
+              entry.cadastral.includes(term) ||
+              entry.anterior.includes(term) ||
+              entry.usuario.includes(term) ||
+              entry.bairro.includes(term) ||
+              entry.logradouro.includes(term) ||
+              entry.processo.includes(term) ||
+              entry.data.includes(term)
+            );
+          })
+          .map((entry) => entry.record)
+      : [...censos];
 
     if (sortConfig !== null) {
       result.sort((a, b) => {
@@ -542,7 +581,7 @@ const Admin = () => {
     }
 
     return result;
-  }, [censos, deferredSearchInscricao, searchType, sortConfig]);
+  }, [censos, indexedCensos, deferredSearchInscricao, searchType, sortConfig]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCensos.length / itemsPerPage));
   const paginatedCensos = filteredCensos.slice(
@@ -585,10 +624,6 @@ const Admin = () => {
     }
   };
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchInscricao, searchType, sortConfig, itemsPerPage, censos.length]);
-
   const closeUploadModal = () => {
     setShowUploadModal(false);
     setFile(null);
@@ -606,8 +641,8 @@ const Admin = () => {
                 aria-live="polite"
                 className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
                   pageFeedback.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                    ? 'bg-status-success-bg border-status-success-border text-status-success'
+                    : 'bg-status-danger-bg border-status-danger-border text-status-danger'
                 }`}
               >
                 <span>{pageFeedback.text}</span>
@@ -625,13 +660,13 @@ const Admin = () => {
             {loadError && (
               <div
                 role="alert"
-                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-xl border border-status-danger-border bg-status-danger-bg px-4 py-3 text-xs text-status-danger flex flex-wrap items-center justify-between gap-3"
               >
                 <span className="font-semibold">{loadError}</span>
                 <button
                   type="button"
                   onClick={() => fetchCensos(true)}
-                  className="inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-status-danger-solid hover:bg-status-danger-solid-hover text-white font-bold cursor-pointer"
                 >
                   <RefreshCw size={13} aria-hidden="true" />
                   <span>Tentar novamente</span>
@@ -643,13 +678,13 @@ const Admin = () => {
             {isAdmin && hasOldRecords && (
               <section
                 aria-label="Alerta de retenção de dados"
-                className="bg-amber-50 border border-amber-300 rounded-xl p-4 mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs"
+                className="bg-status-warning-bg border border-status-warning-border rounded-xl p-4 mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs"
               >
                 <div className="flex items-start gap-3">
-                  <AlertTriangle className="text-amber-700 shrink-0 mt-0.5" size={20} aria-hidden="true" />
+                  <AlertTriangle className="text-status-warning shrink-0 mt-0.5" size={20} aria-hidden="true" />
                   <div>
-                    <h2 className="font-bold text-amber-900 text-sm">Alerta de Retenção de Dados</h2>
-                    <p className="text-xs text-amber-900 mt-0.5">
+                    <h2 className="font-bold text-status-warning-strong text-sm">Alerta de Retenção de Dados</h2>
+                    <p className="text-xs text-status-warning mt-0.5">
                       Existem <strong className="tabular-nums">{oldRecords.length}</strong> registros
                       ativos com mais de 12 meses no banco de dados. Para garantir a conformidade e
                       performance do banco, faça o download do backup e limpe os registros antigos.
@@ -660,14 +695,14 @@ const Admin = () => {
                   <button
                     onClick={downloadBackup}
                     type="button"
-                    className="min-h-[44px] sm:min-h-[36px] bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] bg-white hover:bg-status-warning-subtle text-status-warning-strong border border-status-warning-border px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
                   >
                     Baixar Backup
                   </button>
                   <button
                     onClick={() => setConfirmAction('purgeOld')}
                     type="button"
-                    className="min-h-[44px] sm:min-h-[36px] bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] bg-status-danger-solid hover:bg-status-danger-solid-hover text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
                   >
                     Excluir Antigos
                   </button>
@@ -688,7 +723,7 @@ const Admin = () => {
                     onClick={() => navigate(`${CIM_BASE_PATH}/form`)}
                     aria-label="Novo Cadastro"
                     title="Novo Cadastro"
-                    className="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] bg-status-success-solid hover:bg-status-success text-white px-3 py-2 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
                   >
                     <Plus size={16} aria-hidden="true" />
                     <span>Novo</span>
@@ -707,7 +742,7 @@ const Admin = () => {
                   <button
                     type="button"
                     onClick={handleDownloadCSV}
-                    className="min-h-[44px] sm:min-h-[36px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] bg-status-success-bg hover:bg-status-success-bg/80 text-status-success border border-status-success-border px-3 py-1.5 rounded-lg shadow-xs transition inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
                     title="Baixar Dados em CSV"
                   >
                     <Database size={14} aria-hidden="true" />
@@ -802,7 +837,7 @@ const Admin = () => {
                       className={`touch-icon-btn min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] p-2 rounded-lg border shadow-xs transition inline-flex items-center justify-center ${
                         selectedIds.length === 0 || loading
                           ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
-                          : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 cursor-pointer'
+                          : 'bg-status-danger-bg hover:bg-status-danger-bg/80 text-status-danger border-status-danger-border cursor-pointer'
                       }`}
                     >
                       <Trash2 size={16} aria-hidden="true" />
@@ -954,7 +989,7 @@ const Admin = () => {
                                   >
                                     {inscricaoCadastral}
                                   </button>
-                                  <p className="font-mono text-[11px] text-slate-500 tabular-nums mt-0.5">
+                                  <p className="font-mono text-[11px] text-slate-600 tabular-nums mt-0.5">
                                     Ant.: {inscricaoAnterior}
                                   </p>
                                 </div>
@@ -1252,8 +1287,8 @@ const Admin = () => {
               role={error ? 'alert' : 'status'}
               className={`p-3 rounded-xl flex items-start gap-2 ${
                 error
-                  ? 'bg-rose-50 text-rose-800 border border-rose-200'
-                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  ? 'bg-status-danger-bg text-status-danger border border-status-danger-border'
+                  : 'bg-status-success-bg text-status-success border border-status-success-border'
               }`}
             >
               {error ? (

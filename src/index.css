@@ -64,21 +64,26 @@
   --color-brand-cyan: #00b5ff;
   --color-brand-sky: #27ccff;
 
-  /* Superfícies e Texto Neutros */
-  --color-surface-page: #f8fafc;
+  /* Superfícies Arquitetônicas (matiz institucional frio sutil sobre papel claro) */
+  --color-surface-page: #f4f6fb;
   --color-surface-card: #ffffff;
-  --color-surface-subtle: #f1f5f9;
-  --color-ink-primary: #0f172a;
+  --color-surface-subtle: #edf1f8;
+  --color-surface-recessed: #e5ebf5;
+  --color-ink-primary: #0b1426;
 
   /* Tokens Semânticos de Status (prontos para alto contraste eMAG e futuros temas) */
   --color-status-success: #065f46;
+  --color-status-success-solid: #047857;
   --color-status-success-bg: #ecfdf5;
   --color-status-success-border: #a7f3d0;
   --color-status-success-dot: #10b981;
 
   --color-status-warning: #92400e;
+  --color-status-warning-strong: #78350f;
+  --color-status-warning-solid: #b45309;
   --color-status-warning-bg: #fffbeb;
-  --color-status-warning-border: #fde68a;
+  --color-status-warning-subtle: #fef3c7;
+  --color-status-warning-border: #fcd34d;
   --color-status-warning-dot: #f59e0b;
 
   --color-status-info: #063798;
@@ -87,13 +92,20 @@
   --color-status-info-dot: #075aff;
 
   --color-status-danger: #9f1239;
+  --color-status-danger-solid: #e11d48;
+  --color-status-danger-solid-hover: #be123c;
   --color-status-danger-bg: #fff1f2;
   --color-status-danger-border: #fecdd3;
+  --color-status-danger-dot: #f43f5e;
 
   --color-status-neutral: #334155;
   --color-status-neutral-bg: #f1f5f9;
   --color-status-neutral-border: #e2e8f0;
   --color-status-neutral-dot: #94a3b8;
+
+  /* Tokens de Marca de Ferramentas Integradas */
+  --color-tool-aprova-bg: #262626;
+  --color-tool-1doc: #0058db;
 
   /* Tipografia */
   --font-display: "Sora", "Public Sans", system-ui, -apple-system, sans-serif;
@@ -103,9 +115,25 @@
 
 @layer base {
   :root {
-    --navbar-bg: color-mix(in srgb, var(--color-brand-dark) 96%, transparent);
+    --navbar-bg: color-mix(in srgb, var(--color-brand-darker) 93%, transparent);
     --portal-header-h: 76px;
     --portal-subnav-h: 49px;
+
+    /* Motion System (Emil Kowalski Design Engineering) */
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+    /* Elevação calibrada ao azul institucional */
+    --shadow-card:
+      0 1px 2px rgba(3, 23, 64, 0.04),
+      0 4px 12px -4px rgba(3, 23, 64, 0.05);
+    --shadow-card-hover:
+      0 1px 2px rgba(3, 23, 64, 0.06),
+      0 14px 28px -12px rgba(6, 55, 152, 0.15);
+    --shadow-floating:
+      0 16px 40px -12px rgba(3, 23, 64, 0.22),
+      0 2px 6px rgba(3, 23, 64, 0.06);
   }
 
   html {
@@ -121,6 +149,7 @@
     color: var(--color-ink-primary);
     caret-color: var(--color-brand-primary);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     margin: 0;
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
@@ -130,10 +159,46 @@
   h2,
   h3 {
     font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  h1 {
+    letter-spacing: -0.025em;
+  }
+
+  h2 {
+    letter-spacing: -0.02em;
+  }
+
+  h3 {
+    letter-spacing: -0.012em;
+  }
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  table,
+  td,
+  th,
+  .font-mono {
+    font-variant-numeric: tabular-nums;
   }
 
   a {
     text-underline-offset: 3px;
+  }
+
+  /* Feedback tátil universal no pointer-down (botões e links-CTA declarados) */
+  button:not(:disabled):not([data-no-press]),
+  a[data-tactile="true"] {
+    transition-timing-function: var(--ease-out);
+  }
+
+  button:not(:disabled):not([data-no-press]):active,
+  a[data-tactile="true"]:active {
+    transform: scale(0.975);
   }
 
   ::selection {
@@ -148,43 +213,234 @@
 }
 
 @layer components {
+  /* Chrome institucional translúcido com linha de luz superior */
   .institutional-header {
     background-color: var(--navbar-bg);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      0 6px 24px -10px rgba(3, 23, 64, 0.45);
   }
 
-  .animate-fade-up {
-    animation: fadeUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  .surface-glass-nav {
+    background-color: rgba(255, 255, 255, 0.84);
+    backdrop-filter: blur(18px) saturate(165%);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    border-bottom: 1px solid rgba(11, 20, 38, 0.08);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
   }
 
-  .animate-backdrop-in {
-    animation: fadeIn 0.15s ease-out forwards;
+  /* Superfície arquitetônica elevada com borda hairline + brilho sutil */
+  .surface-card {
+    background-color: var(--color-surface-card);
+    border: 1px solid rgba(11, 20, 38, 0.08);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      var(--shadow-card);
   }
 
-  .animate-modal-in {
-    animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  .surface-card-interactive {
+    background-color: var(--color-surface-card);
+    border: 1px solid rgba(11, 20, 38, 0.08);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      var(--shadow-card);
+    transition:
+      border-color 180ms var(--ease-out),
+      transform 200ms var(--ease-out),
+      background-color 180ms var(--ease-out);
   }
 
-  .animate-popover-in {
+  @media (hover: hover) and (pointer: fine) {
+    .surface-card-interactive:hover {
+      border-color: color-mix(in srgb, var(--color-brand-primary) 34%, transparent);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.95),
+        var(--shadow-card-hover);
+    }
+  }
+
+  /* Máscara radial orgânica para vetores cartográficos oficiais */
+  .cartographic-mask {
+    -webkit-mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 32%, transparent 86%);
+    mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 32%, transparent 86%);
+  }
+
+  /* --------------------------------------------------------------------
+     Transições interrompíveis (substituem @keyframes em overlays/menus)
+     -------------------------------------------------------------------- */
+
+  .ui-backdrop {
+    opacity: 1;
+    transition: opacity 200ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  .ui-backdrop[data-state="closed"] {
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: 150ms;
+  }
+
+  .ui-modal {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transform-origin: center center;
+    transition:
+      opacity 220ms var(--ease-out),
+      transform 240ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(10px) scale(0.965);
+    }
+  }
+
+  .ui-modal[data-state="closed"] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.975);
+    pointer-events: none;
+    transition-duration: 160ms;
+  }
+
+  @media (max-width: 639px) {
+    .ui-modal {
+      transition:
+        opacity 220ms var(--ease-out),
+        transform 280ms var(--ease-drawer);
+      @starting-style {
+        opacity: 0.7;
+        transform: translateY(100%);
+      }
+    }
+
+    .ui-modal[data-state="closed"] {
+      opacity: 0;
+      transform: translateY(100%);
+      transition-duration: 190ms;
+    }
+  }
+
+  .ui-popover {
+    opacity: 1;
+    transform: translateY(0) scale(1);
     transform-origin: top right;
-    animation: popoverIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    box-shadow: var(--shadow-floating);
+    transition:
+      opacity 170ms var(--ease-out),
+      transform 190ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-5px) scale(0.955);
+    }
   }
 
-  .animate-drawer-in {
-    animation: drawerIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  .ui-popover[data-state="closed"] {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.965);
+    pointer-events: none;
+    transition-duration: 125ms;
   }
 
-  @keyframes fadeIn {
+  .ui-drawer-top {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity 180ms var(--ease-out),
+      transform 240ms var(--ease-drawer);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-10px);
+    }
+  }
+
+  .ui-drawer-top[data-state="closed"] {
+    opacity: 0;
+    transform: translateY(-8px);
+    pointer-events: none;
+    transition-duration: 150ms;
+  }
+
+  /* Toast estilo Sonner: entra e sai pela mesma borda inferior */
+  .ui-toast {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    box-shadow: var(--shadow-floating);
+    transition:
+      opacity 320ms ease,
+      transform 380ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(calc(100% + 16px)) scale(0.97);
+    }
+  }
+
+  .ui-toast[data-state="closed"] {
+    opacity: 0;
+    transform: translateY(calc(100% + 16px)) scale(0.98);
+    pointer-events: none;
+    transition-duration: 240ms;
+  }
+
+  /* Expansão contínua de painéis inline (Quick-Add) */
+  .ui-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 220ms var(--ease-out),
+      opacity 180ms var(--ease-out);
+  }
+
+  .ui-collapse[data-state="open"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  .ui-collapse > .ui-collapse-inner {
+    overflow: hidden;
+  }
+
+  /* Indicador deslizante contínuo para abas e seletores segmentados */
+  .sliding-indicator {
+    transition:
+      transform 220ms var(--ease-out),
+      width 220ms var(--ease-out),
+      opacity 160ms var(--ease-out);
+  }
+
+  /* Coreografia editorial exclusiva para superfícies de chegada (Login / Hub) */
+  .choreo-lead {
+    animation: choreoRise 400ms var(--ease-out) both;
+  }
+
+  .choreo-support {
+    animation: choreoRiseSmall 360ms var(--ease-out) 55ms both;
+  }
+
+  .choreo-meta {
+    animation: choreoFade 320ms var(--ease-out) 105ms both;
+  }
+
+  /* Utilitário leve para transições sutis de troca de rota */
+  .animate-fade-up {
+    animation: fadeUp 180ms var(--ease-out) both;
+  }
+
+  @keyframes choreoRise {
     from {
       opacity: 0;
+      transform: translateY(10px);
     }
     to {
       opacity: 1;
+      transform: translateY(0);
     }
   }
 
-  @keyframes fadeUp {
+  @keyframes choreoRiseSmall {
     from {
       opacity: 0;
       transform: translateY(6px);
@@ -195,32 +451,19 @@
     }
   }
 
-  @keyframes modalIn {
+  @keyframes choreoFade {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.985);
     }
     to {
       opacity: 1;
-      transform: translateY(0) scale(1);
     }
   }
 
-  @keyframes popoverIn {
+  @keyframes fadeUp {
     from {
       opacity: 0;
-      transform: translateY(-4px) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-
-  @keyframes drawerIn {
-    from {
-      opacity: 0;
-      transform: translateY(-6px);
+      transform: translateY(5px);
     }
     to {
       opacity: 1;
@@ -229,53 +472,56 @@
   }
 }
 
+/* Respeita preferência de transparência reduzida (apple-design §14) */
+@media (prefers-reduced-transparency: reduce) {
+  .institutional-header {
+    background-color: var(--color-brand-darker);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .surface-glass-nav {
+    background-color: #ffffff;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
 
-  /* Preserva transições suaves de cor e opacidade para feedback de estado, removendo apenas deslocamento espacial */
-  @keyframes fadeUp {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+  button:not(:disabled):not([data-no-press]):active,
+  a[data-tactile="true"]:active {
+    transform: none;
   }
 
-  @keyframes modalIn {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+  .ui-modal,
+  .ui-popover,
+  .ui-drawer-top,
+  .ui-toast {
+    transform: none !important;
+    transition: opacity 150ms ease !important;
   }
 
-  @keyframes popoverIn {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+  .ui-modal[data-state="closed"],
+  .ui-popover[data-state="closed"],
+  .ui-drawer-top[data-state="closed"],
+  .ui-toast[data-state="closed"] {
+    transform: none !important;
   }
 
-  @keyframes drawerIn {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+  .choreo-lead,
+  .choreo-support,
+  .choreo-meta,
+  .animate-fade-up {
+    animation: choreoFade 160ms ease both !important;
+    animation-delay: 0ms !important;
   }
 
-  .animate-fade-up,
-  .animate-modal-in,
-  .animate-popover-in,
-  .animate-drawer-in {
-    animation-duration: 0.14s;
+  .sliding-indicator {
+    transition: opacity 120ms ease !important;
   }
 
   .transition-transform {
@@ -329,11 +575,20 @@
 /* Alto contraste (eMAG / WCAG AAA / Windows High Contrast) */
 @media (prefers-contrast: more) {
   :root {
+    --color-status-success: #064e3b;
     --color-status-success-border: #065f46;
+    --color-status-warning: #78350f;
     --color-status-warning-border: #92400e;
+    --color-status-info: #042566;
     --color-status-info-border: #063798;
+    --color-status-danger: #881337;
     --color-status-danger-border: #9f1239;
     --color-status-neutral-border: #334155;
+  }
+
+  .surface-card,
+  .surface-card-interactive {
+    border-color: #334155;
   }
 
   :focus-visible {
@@ -355,6 +610,12 @@
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
+}
+
+/* Garante cursor consistente em controles desabilitados mesmo quando combinados com cursor-pointer */
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  cursor: not-allowed;
 }
 
 /* Pula layout/pintura de cards longos fora da tela */

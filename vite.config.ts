@@ -8,6 +8,7 @@ export default defineConfig({
   },
   build: {
     rolldownOptions: {
+      external: ['html2canvas', 'canvg', 'dompurify'],
       output: {
         codeSplitting: {
           groups: [
